@@ -23,4 +23,12 @@ if [ -f "$DMG" ]; then
 else
   echo "warning: no $DMG; drives from this build fall back to a DMG in their bucket, if any" >&2
 fi
+# The Windows app (built with windows/scripts/release.sh), served at /download/windows?arch=x64|arm64.
+if [ -f ../windows/dist/company-drive-x64.exe ] && [ -f ../windows/dist/company-drive-arm64.exe ]; then
+  mkdir -p payload/web/downloads
+  cp ../windows/dist/company-drive-x64.exe ../windows/dist/company-drive-arm64.exe payload/web/downloads/
+  echo "Windows app: ../windows/dist/company-drive-{x64,arm64}.exe"
+else
+  echo "warning: no Windows app in ../windows/dist; drives from this build won't offer it" >&2
+fi
 echo "payload: $(du -sh payload | cut -f1), version $(cat payload/version.txt)"

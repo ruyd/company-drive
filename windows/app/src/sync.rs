@@ -84,6 +84,10 @@ pub fn run(shared: Arc<Shared>) -> Result<(), String> {
     let branding = api.branding().ok();
     let name = branding.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "Company Drive".into());
     let root = PathBuf::from(std::env::var("USERPROFILE").map_err(|_| "no USERPROFILE")?).join(safe_name(&name));
+    if cfg.drive_name.as_deref() != Some(name.as_str()) {
+        cfg.drive_name = Some(name.clone());
+        let _ = cfg.save();
+    }
     {
         let mut st = shared.status.lock().unwrap();
         st.drive_name = name.clone();
@@ -188,6 +192,16 @@ pub fn inspect(dir: &Path) -> Result<(), String> {
             .unwrap_or_else(|e| format!("? {e}"));
         println!("{}{}  {state}", p.file_name().unwrap_or_default().to_string_lossy(), if folder { "\\" } else { "" });
     }
+    Ok(())
+}
+
+/// Removes this PC's drive from Explorer (files not yet uploaded stay in the folder).
+pub fn disconnect_quietly(cfg: &Config) -> Result<(), String> {
+    let id = sync_root_id(cfg)?;
+    if id.is_registered().unwrap_or(false) {
+        id.unregister().map_err(|e| e.to_string())?;
+    }
+    if let Ok(dir) = crate::config::dir() { let _ = std::fs::remove_file(dir.join("own-changes.txt")); }
     Ok(())
 }
 

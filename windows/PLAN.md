@@ -77,6 +77,15 @@ open, saves upload, and a tray icon replaces the Mac's menu bar panel.
    this PC to <drive>?". The web page gets "Get the Windows app" next to the Mac one, plus a fallback "Connect this
    PC" link (`companydrive://setup?…`, registered under HKCU). Installs to `%LOCALAPPDATA%\Programs\<drive>`;
    uninstall entry under HKCU (removes the sync root, keeps files not yet uploaded).
+   **Built 13 Dec 2026**: a 4 KB setup slot in the exe (`setup.rs`, marker `#CDWIN1#` at both ends) that
+   `/download/windows?arch=x64|arm64&code=` fills per download (`api/src/winconfig.ts`, ~2.5 ms); "Connect
+   this PC to <drive>?" on first launch; self-install to %LOCALAPPDATA%\Programs\<drive>\<drive>.exe with a
+   Start menu shortcut, Settings > Apps entry (`uninstall`), the companydrive:// link (the web page's Connect
+   this PC) and start at sign-in; Update in place from the tray (renames the running exe aside). The web
+   page offers the Windows app on Windows ("Get the Windows app", ARM or Intel/AMD), switchable to the Mac.
+   `windows/scripts/release.sh` builds both exes on the Mac; Admin's prepare.sh bundles them.
+   Tested in the VM: a personalized download on an already-connected PC installed itself and registered
+   everything. Still to test once a drive serves it: the connect prompt with a real code, Update, uninstall.
 5. **Release.** `windows/scripts/release.sh` builds both exes on the Mac; Admin's `prepare.sh` copies them into the
    payload; version from `api/src/version.ts`. README and docs.
 

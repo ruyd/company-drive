@@ -7,6 +7,7 @@ import { bucketFor } from './storage';
 import { flushOps, usageReport, withOpsCounter } from './usage';
 import { listDevices, newSetupCode, newSigninCode, redeemSetupCode, redeemSigninCode, revokeAnyDevice, revokeDevice, setupCodeIsLive, signOutBrowser } from './devices';
 import { personalizeDmg } from './dmgconfig';
+import { personalizeExe } from './winconfig';
 import { createShare, listShares, revokeShare, SHARE_HOURS, sharePage } from './shares';
 import { APP_VERSION } from './version';
 import { addPerson, branding, isAdmin, logoResponse, removeLogo, removePerson, saveBranding, saveLogo, settingsPage } from './settings';
@@ -58,6 +59,7 @@ import { archiveLive, getVersion, listTrash, listVersions, versionDays } from '.
 //   POST /api/v1/setup/redeem {code, name}             the Mac app trades a setup code for its own key
 //   POST /api/v1/web-signin/redeem {code}              the web page trades a Mac's sign-in code for a browser key
 //   GET  /download/mac[?code=…]                        the Mac app (DMG); with a live setup code it carries the drive + code
+//   GET  /download/windows[?arch=x64|arm64&code=…]     the Windows app (exe), likewise
 //   GET  /api/v1/branding                              name, company line, colours, logo link (sign-in page, Mac app)
 //   GET  /api/v1/branding/logo                         the logo
 // Everything else is the web app (../web, served as static assets).
@@ -511,6 +513,33 @@ export default {
           'content-disposition': 'attachment; filename="install-drive.dmg"',
           'cache-control': 'no-cache',
           etag: dmg.httpEtag,
+        },
+      });
+    }
+    if (url.pathname === '/download/windows' && (request.method === 'GET' || request.method === 'HEAD')) {
+      // The Windows app of this drive's version (?arch=x64, the default, or arm64), deployed by Company
+      // Drive Admin. With a live ?code=, the exe carries this drive's address and the code (see winconfig.ts).
+      const arch = url.searchParams.get('arch') === 'arm64' ? 'arm64' : 'x64';
+      const asset = baseEnv.ASSETS ? await baseEnv.ASSETS.fetch(new Request(new URL(`/downloads/company-drive-${arch}.exe`, url))) : null;
+      if (!asset?.ok || (asset.headers.get('content-type') ?? '').includes('text/html')) {
+        return fail(404, 'the Windows app has not been published on this drive yet');
+      }
+      const file = await asset.arrayBuffer();
+      const code = url.searchParams.get('code');
+      let body: ArrayBuffer | Uint8Array = file;
+      let personal = false;
+      if (code && request.method === 'GET' && (await setupCodeIsLive(baseEnv, code))) {
+        const name = (await branding(baseEnv)).name || url.host;
+        const made = personalizeExe(file, { v: '1', drive: url.origin, name, code: code.toUpperCase() });
+        if (made) { body = made; personal = true; }
+      }
+      return new Response(request.method === 'HEAD' ? null : body, {
+        headers: {
+          'content-type': 'application/vnd.microsoft.portable-executable',
+          'content-length': String(body.byteLength),
+          'content-disposition': 'attachment; filename="Connect Drive.exe"',
+          'cache-control': personal ? 'no-store, private' : 'no-cache',
+          'x-app-version': APP_VERSION,
         },
       });
     }

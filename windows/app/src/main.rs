@@ -1,13 +1,15 @@
 //! Company Drive for Windows: the company's drive in File Explorer, with a tray icon.
 //!
-//!   company-drive connect <drive address> <setup code>   connect this PC (trades the code for its own key)
-//!   company-drive                                         run: the drive in Explorer and the tray icon
-//!   company-drive disconnect                              remove the drive from Explorer and forget the key
+//!   company-drive                       run (first launch from a download: connect, install, open from there)
+//!   company-drive companydrive://setup?api=…&code=…   connect from the web page's "Connect this PC"
+//!   company-drive connect <drive> <setup code>        connect by hand
+//!   company-drive uninstall | disconnect | inspect <folder>
 #![windows_subsystem = "windows"]
 
 mod api;
 mod config;
 mod log;
+mod setup;
 mod sync;
 mod tray;
 
@@ -25,11 +27,11 @@ fn main() -> ExitCode {
     unsafe { let _ = AttachConsole(ATTACH_PARENT_PROCESS); }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("connect") if args.len() == 3 => connect(&args[1], &args[2]),
+        Some("connect") if args.len() == 3 => setup::connect(&args[1], &args[2]).map(|_| ()),
         Some("disconnect") => sync::disconnect(),
+        Some("uninstall") => setup::uninstall(),
         Some("inspect") if args.len() == 2 => sync::inspect(std::path::Path::new(&args[1])),
-        None | Some("run") => run(),
-        _ => Err("usage: company-drive [run | connect <drive address> <setup code> | disconnect]".into()),
+        _ => run(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -40,13 +42,43 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
+fn run(args: &[String]) -> Result<(), String> {
+    setup::wait_for_previous(args);
+
+    // "Connect this PC" on the web page
+    if let Some(link) = args.iter().find(|a| a.to_lowercase().starts_with("companydrive:")) {
+        if let Err(e) = setup::connect_from_link(link) {
+            if e != "not connected" { setup::warn("Couldn't connect", &e); }
+        }
+    }
+    // a download from the drive: "Connect this PC to …?"
+    let from_download = setup::connect_from_download();
+
+    let cfg = match config::Config::load() {
+        Ok(c) => c,
+        Err(_) => {
+            setup::tell("Company Drive", "This PC isn't connected to a drive yet.\n\nOn your company's drive page, choose Get the Windows app and open the download from there.");
+            return Ok(());
+        }
+    };
+
+    // run from the download: install, then open the installed copy
+    if !setup::is_installed_copy() {
+        let name = cfg.drive_name.clone().or(from_download).unwrap_or_else(|| {
+            api::Api::new(&cfg.api_base, &cfg.token().unwrap_or_default()).branding().map(|b| b.name).unwrap_or_else(|_| "Company Drive".into())
+        });
+        let installed = setup::install(&name)?;
+        // an older copy still running there is asked to make way
+        stop_other_copies();
+        setup::reopen(&installed)?;
+        return Ok(());
+    }
+
     // one copy per Windows user
     let _guard = unsafe { CreateMutexW(None, true, &HSTRING::from("Local\\CompanyDrive")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return Err("Company Drive is already running".into());
     }
-    config::Config::load()?; // not connected: say so before showing anything
     let shared = sync::Shared::new();
     let engine = shared.clone();
     std::thread::spawn(move || {
@@ -59,15 +91,18 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-fn connect(address: &str, code: &str) -> Result<(), String> {
-    let base = api::normalize_base(address)?;
-    let device = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
-    let setup = api::redeem(&base, code, &device)?;
-    let mut cfg = config::Config::load().unwrap_or_default();
-    cfg.api_base = base;
-    cfg.set_token(&setup.token)?;
-    cfg.latest_change = 0;
-    cfg.save()?;
-    log::line(&format!("connected as {}", setup.email));
-    Ok(())
+// Other running copies of the app (an older version, before an install over it).
+fn stop_other_copies() {
+    let me = std::process::id();
+    let _ = std::process::Command::new("taskkill")
+        .args(["/f", "/fi", &format!("PID ne {me}"), "/fi", "IMAGENAME eq company-drive.exe"])
+        .output();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(name) = exe.file_name() {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/f", "/fi", &format!("PID ne {me}"), "/fi"])
+                .arg(format!("IMAGENAME eq {}", name.to_string_lossy()))
+                .output();
+        }
+    }
 }

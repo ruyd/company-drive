@@ -95,7 +95,16 @@ pub fn run(shared: Arc<Shared>) {
                 } else if id == at_login.id() {
                     set_start_at_login(at_login.is_checked());
                 } else if id == newer.id() {
-                    open_web_app(&shared); // phase 4 replaces this with an update in place
+                    newer.set_text("Updating…");
+                    let api = shared.api.lock().unwrap().clone();
+                    match api.map(|a| crate::setup::update(&a)) {
+                        Some(Ok(())) => PostQuitMessage(0), // the new version opens and takes over
+                        Some(Err(e)) => {
+                            log::line(&format!("update: {e}"));
+                            crate::setup::warn("Couldn't update", &format!("{e}\n\nOn the drive's web page, choose Get the Windows app."));
+                        }
+                        None => {}
+                    }
                 } else if id == quit.id() {
                     PostQuitMessage(0);
                 }
@@ -120,7 +129,7 @@ pub fn run(shared: Arc<Shared>) {
             usage.set_text(st.usage.as_deref().map(|u| u.split(" · ").take(2).collect::<Vec<_>>().join(" · ")).unwrap_or_default());
             match st.drive_version.as_deref().filter(|v| is_newer(v, VERSION)) {
                 Some(v) => {
-                    newer.set_text(format!("Version {v} is on the drive: get it"));
+                    if newer.text() != "Updating…" { newer.set_text(format!("Update to version {v}")); }
                     newer.set_enabled(true);
                     if !newer_shown { let _ = menu.insert(&newer, 7); newer_shown = true; }
                 }

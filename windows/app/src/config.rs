@@ -14,6 +14,9 @@ pub struct Config {
     token_dpapi: String, // hex of the DPAPI-protected key
     #[serde(default)]
     pub latest_change: i64,
+    /// The drive's name, for uninstalling (its Start menu shortcut is named after it).
+    #[serde(default)]
+    pub drive_name: Option<String>,
 }
 
 pub fn dir() -> Result<PathBuf, String> {

@@ -176,6 +176,15 @@ impl Api {
         Ok(self.post::<SigninCode>("api/v1/web-signin", serde_json::json!({}))?.code)
     }
 
+    /// A plain download (no sign-in needed), to a file.
+    pub fn download_url(&self, url: &str, to: &std::path::Path) -> Result<(), String> {
+        let mut r = retry(|| self.agent.get(url).call()).map_err(|e| format!("download: {e}"))?;
+        check(r.status().as_u16(), "download")?;
+        let mut file = std::fs::File::create(to).map_err(|e| e.to_string())?;
+        std::io::copy(&mut r.body_mut().as_reader(), &mut file).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn base(&self) -> &str {
         &self.base
     }

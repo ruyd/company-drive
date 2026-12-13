@@ -138,7 +138,7 @@ function shell(active, inner) {
     <div class="row month"><span style="font-size:13px;color:var(--ink2)">This month</span><b style="font-size:15px">$${u.cost.totalUsd.toFixed(2)}</b></div>
     <a href="#/usage" style="font-size:13px;font-weight:600;text-decoration:none">See usage and cost</a>` : '<span class="hint">Measuring space…</span>'}
   </div>
-  <button type="button" class="getmac" data-act="getmac">${icon('laptop')}Get the Mac app</button>
+  <button type="button" class="getmac" data-act="getmac">${icon('laptop')}${onWindows ? 'Get the Windows app' : 'Get the Mac app'}</button>
 </nav>
 <main>
   <header class="top">
@@ -824,7 +824,40 @@ function newFolderDialog() {
   });
 }
 
-async function getMacDialog() {
+// Which app to offer: this computer's (Windows or Mac), switchable in the dialog.
+const onWindows = /Windows/i.test(navigator.userAgentData?.platform || navigator.userAgent);
+let pcArch = 'x64';
+navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((v) => { if (v.architecture === 'arm') pcArch = 'arm64'; }).catch(() => {});
+
+const APPS = {
+  mac: {
+    title: 'Get the Mac app', where: 'in Finder, next to iCloud Drive', download: () => '/download/mac', button: 'Download for Mac',
+    file: 'install-drive.dmg', needs: 'macOS 14 or later', missing: 'The Mac app hasn’t been published on this drive yet. Ask your admin.',
+    steps: (drive) => [
+      ['Download the installer', null],
+      ['Install the app', 'Open the installer from Downloads and drag <b>Connect Drive.app</b> onto <b>Applications</b>.'],
+      ['Open the app', `Open <b>Connect Drive.app</b> from Applications and click <b>Connect</b> when it asks to connect to ${drive}. Once connected, it becomes <b>${drive}.app</b>.`],
+    ],
+    done: (drive) => `Find ${drive} in Finder, under <b>Locations</b>. Click <b>Enable</b> if macOS asks.`,
+    already: 'Quit it (menu bar icon → Quit), then install and open <b>Connect Drive.app</b> as above. It takes the old one’s place.',
+    noAsk: 'Keep the install window open while you open the app, or click:', connect: 'Connect this Mac', other: 'windows', otherLabel: 'Windows PC',
+  },
+  windows: {
+    title: 'Get the Windows app', where: 'in File Explorer, next to OneDrive', download: (arch) => `/download/windows?arch=${arch}`, button: 'Download for Windows',
+    file: 'Connect Drive.exe', needs: 'Windows 10 or 11', missing: 'The Windows app hasn’t been published on this drive yet. Ask your admin.',
+    steps: (drive) => [
+      ['Download the app', null],
+      ['Open it', 'Open <b>Connect Drive.exe</b> from Downloads. If Windows says it protected your PC, choose <b>More info</b> → <b>Run anyway</b> (the app isn’t signed yet).'],
+      ['Click Connect', `Click <b>Connect</b> when it asks to connect to ${drive}. It installs itself and ${drive} appears in File Explorer, with its icon in the taskbar’s corner.`],
+    ],
+    done: (drive) => `Find ${drive} in File Explorer’s side pane.`,
+    already: 'Open the new <b>Connect Drive.exe</b>: it replaces the installed one.',
+    noAsk: 'Open the download again, or click:', connect: 'Connect this PC', other: 'mac', otherLabel: 'Mac',
+  },
+};
+
+async function getMacDialog(which = onWindows ? 'windows' : 'mac') {
+  const A = APPS[which];
   let setup = null;      // one-time code for step 3, made when the dialog opens
   let devices = [];
   let known = null;      // device ids when the dialog opened: a new one means this Mac just connected
@@ -836,40 +869,48 @@ async function getMacDialog() {
     known ??= new Set(devices.map((d) => d.id));
     connected = devices.find((d) => !known.has(d.id) && d.kind !== 'browser') ?? connected;
     if (dmg === null) {
-      const r = await fetch('/download/mac', { method: 'HEAD' });
+      const r = await fetch(A.download(pcArch), { method: 'HEAD' });
       dmg = r.ok ? { version: r.headers.get('x-app-version'), size: Number(r.headers.get('content-length')) || 0 } : false;
     }
     if (dmg && !setup) setup = await api('setup-code', {});
   };
   const draw = () => {
     const step = (n, title, body, done) => `<div style="display:flex;gap:14px"><div class="avatar sm" aria-hidden="true"${done ? ' style="background:#1E8E4E;color:#fff"' : ''}>${done ? '✓' : n}</div><div style="flex:1;display:flex;flex-direction:column;gap:8px"><b>${title}</b>${body}</div></div>`;
-    const about = dmg ? [dmg.version && `version ${esc(dmg.version)}`, dmg.size && fmtBytes(dmg.size), 'macOS 14 or later'].filter(Boolean).join(' · ') : '';
-    showDialog(`<div class="dlg-head"><div><h2>Get the Mac app</h2><span class="sub">${esc(me.drive)} in Finder, next to iCloud Drive</span></div>
+    const about = dmg ? [dmg.version && `version ${esc(dmg.version)}`, dmg.size && fmtBytes(dmg.size), A.needs].filter(Boolean).join(' · ') : '';
+    const drive = esc(me.drive);
+    const [s1, s2, s3] = A.steps(drive);
+    const href = A.download(pcArch) + (setup ? `${A.download(pcArch).includes('?') ? '&' : '?'}code=${encodeURIComponent(setup.code)}` : '');
+    const altArch = which === 'windows' && dmg
+      ? `<span class="hint">For a PC with ${pcArch === 'arm64' ? 'an Intel or AMD' : 'an ARM'} chip: <a href="${A.download(pcArch === 'arm64' ? 'x64' : 'arm64')}${setup ? `&code=${encodeURIComponent(setup.code)}` : ''}" download>download that version</a>.</span>` : '';
+    showDialog(`<div class="dlg-head"><div><h2>${A.title}</h2><span class="sub">${drive} ${A.where}</span></div>
 <button type="button" class="close" data-close aria-label="Close">×</button></div>
 <div class="dlg-body">
-${step(1, 'Download the installer', dmg
-  ? `<a class="btn primary" style="align-self:flex-start" href="/download/mac${setup ? `?code=${encodeURIComponent(setup.code)}` : ''}" download>Download for Mac</a><span class="hint">install-drive.dmg · ${about}</span>`
-  : '<span class="hint">The Mac app hasn’t been published on this drive yet. Ask your admin.</span>')}
-${step(2, 'Install the app', '<span class="hint">Open the installer from Downloads and drag <b>Connect Drive.app</b> onto <b>Applications</b>.</span>')}
+${step(1, s1[0], dmg
+  ? `<a class="btn primary" style="align-self:flex-start" href="${href}" download>${A.button}</a><span class="hint">${A.file} · ${about}</span>${altArch}`
+  : `<span class="hint">${A.missing}</span>`)}
+${step(2, s2[0], `<span class="hint">${s2[1]}</span>`)}
 ${connected
-  ? step(3, 'Connected', `<span class="hint">Find ${esc(me.drive)} in Finder, under <b>Locations</b>. Click <b>Enable</b> if macOS asks.</span>`, true)
-  : step(3, 'Open the app', `<span class="hint">Open <b>Connect Drive.app</b> from Applications and click <b>Connect</b> when it asks to connect to ${esc(me.drive)}. Once connected, it becomes <b>${esc(me.drive)}.app</b>.</span>
+  ? step(3, 'Connected', `<span class="hint">${A.done(drive)}</span>`, true)
+  : step(3, s3[0], `<span class="hint">${s3[1]}</span>
   ${dmg && setup ? `<details style="margin-top:4px"><summary class="hint" style="cursor:pointer">Trouble connecting?</summary>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--ground)">
-      <span class="hint"><b>Already had the app?</b> Quit it (menu bar icon → Quit), then install and open <b>Connect Drive.app</b> as above. It takes the old one’s place.</span>
-      <span class="hint"><b>It didn’t ask?</b> Keep the install window open while you open the app, or click:</span>
-      <button type="button" class="btn sm" style="align-self:flex-start" data-act="mac-connect">Connect this Mac</button>
-      <span class="hint"><b>Still nothing?</b> In the app’s Settings, type the drive address <b style="color:var(--ink);user-select:all">${esc(location.origin)}</b> and the code <b style="color:var(--ink);letter-spacing:.08em;user-select:all">${esc(setup.code)}</b> (works once, for 15 minutes).</span>
+      <span class="hint"><b>Already had the app?</b> ${A.already}</span>
+      <span class="hint"><b>It didn’t ask?</b> ${A.noAsk}</span>
+      <button type="button" class="btn sm" style="align-self:flex-start" data-act="mac-connect">${A.connect}</button>
+      <span class="hint"><b>Still nothing?</b> Connect by hand with the drive address <b style="color:var(--ink);user-select:all">${esc(location.origin)}</b> and the code <b style="color:var(--ink);letter-spacing:.08em;user-select:all">${esc(setup.code)}</b> (works once, for 15 minutes).</span>
     </div></details>` : ''}`)}
+<span class="hint">Need it for a ${A.otherLabel}? <a href="#" data-act="app-other">Get the ${A.otherLabel} app</a></span>
 </div>`);
   };
   dialog.onclick = async (e) => {
+    if (e.target.closest('[data-act="app-other"]')) { e.preventDefault(); dialog.close(); getMacDialog(A.other); return; }
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.act === 'mac-connect') {
       if (setup?.link) location.href = setup.link;
     }
   };
+
   dialog.addEventListener('close', () => { dialog.onclick = null; clearInterval(watch); }, { once: true });
   try { await load(); } catch (e) { oops(e); return; }
   draw();
