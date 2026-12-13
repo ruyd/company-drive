@@ -1,10 +1,12 @@
 # Company drive
 
-A low-cost company drive on Cloudflare: files in R2, a Workers API, a web app, and a native Mac app that shows the
-drive in Finder like iCloud Drive. Built to pair with free office apps (the ArtCraft suite) and free Gmail /
-Calendar / Meet.
+A low-cost company drive on the company's own Cloudflare account: files in R2 (or Backblaze B2), a Workers API, a
+web app, a Mac app that shows the drive in Finder like iCloud Drive, and a Windows app that shows it in File Explorer
+like OneDrive. Built to pair with free office apps (the ArtCraft suite) and free Gmail / Calendar / Meet.
+Company Drive Admin sets a drive up and updates it.
 
-Status: early. The API and the web app run on a test bucket; the Mac app syncs the drive in Finder (open, save, new files and folders, rename, move, delete).
+Status: early, in daily testing. The Mac app (notarized) and the Windows app (not signed yet) sync the drive: files
+download when opened; saves, new files and folders, renames, moves and deletes go to the drive.
 
 ## api/
 
@@ -30,15 +32,17 @@ Cloudflare Worker, TypeScript. Routes (all need a signed-in user):
 | `GET /api/v1/search?q=` | files whose name contains `q`, whole drive (lists the bucket: fine for small drives) |
 | `POST /api/v1/shares {path, hours, password}` | "share a copy" link for people outside the company: a copy made now, expiring after 1, 24, 168 or 720 hours, with an optional password the drive makes (shown once, stored hashed, never in the link) |
 | `GET /api/v1/shares?path=` | active share links |
-| `POST /api/v1/setup-code` | one-time code (15 min) and a `companydrive://setup` link for the Mac app |
-| `GET /api/v1/devices`, `POST /api/v1/devices/revoke {id}` | your Macs; removing one stops its key at once |
+| `POST /api/v1/setup-code` | one-time code (15 min) and a `companydrive://setup` link for the Mac or Windows app |
+| `GET /api/v1/devices`, `POST /api/v1/devices/revoke {id}` | your Macs and PCs (and the browsers they signed in); removing one stops its key at once |
+| `POST /api/v1/web-signin` | (a device key only) one-time code, 60 s: the desktop app opens the web app signed in |
 | `POST /api/v1/shares/revoke {id}` | turns a link off and deletes its copy |
 
 The file listing also says who changed each file last, how many old versions are kept and whether the last save
 overwrote someone else's change. `GET|POST /s/<id>` is the page a share link opens (no sign-in; 10 wrong
 passwords lock it). `POST /api/v1/setup/redeem {code, name}` (no sign-in) trades a setup code for a device key
-(`cxd_…`, works in every `AUTH_MODE`; only hashes are stored). `GET /download/mac` serves the Mac app from
-`_system/downloads/install-drive.dmg` in the bucket.
+(`cxd_…`, works in every `AUTH_MODE`; only hashes are stored). `GET /download/mac` and
+`GET /download/windows?arch=x64|arm64` serve the apps of the drive's version (bundled by Company Drive Admin); with a
+live `?code=` the download carries the drive's address and the code, so the app connects on first launch.
 
 Sign-in: Cloudflare Access (work email, one-time code) with `AUTH_MODE = "access"`, or per-user dev tokens
 (`AUTH_MODE = "dev"`, secret `DEV_TOKENS`) until Access is set up.
@@ -112,15 +116,38 @@ with a Developer ID). It puts the company's drive in Finder under Locations, lik
   (`companydrive://open?path=…`) opened in the right Craft app (WordCraft, GridCraft, DeckCraft, PdfCraft,
   PhotoCraft, FilmCraft), never Pages, which imports a .docx as a new copy each time.
 
-Install for a person: web app → Get the Mac app → Download, drag to Applications, open, then **Connect this Mac**
-(a one-time setup code; the app asks before connecting and gets a key of its own).
+Install for a person: web app → **Get the Mac app** → Download (`install-drive.dmg`, with the drive's address and a
+setup code written in), drag **Connect Drive.app** onto Applications, open it, click **Connect**. The app gets a key
+of its own, renames itself to `<drive>.app` (Finder names the location after the app file) and later updates itself
+from the menu bar (**Update**). Opened straight from the installer, it offers to move itself to Applications.
 
-Release: `NOTARY_PROFILE=<profile> mac/scripts/release.sh` builds a Developer ID signed, notarized and stapled DMG
-(one-time `xcrun notarytool store-credentials`, see the script). Publish it with
-`npx wrangler r2 object put <bucket>/_system/downloads/install-drive.dmg --file <dmg> --remote`.
+Release: `NOTARY_PROFILE=<profile> mac/scripts/release.sh` builds a Developer ID signed, notarized and stapled app,
+a DMG and the template DMG each drive personalizes (one-time `xcrun notarytool store-credentials`, see the script).
+Company Drive Admin bundles the template (`admin/prepare.sh`), so every drive it sets up or updates serves it.
 
 Test: `API=https://<worker>.workers.dev TOKENS=tokens.json mac/scripts/finder-test.sh` works in the Finder drive like a
 person and checks each step on the server, then changes things as a second user and waits for Finder.
+
+## windows/
+
+The Windows app, in Rust (`windows/app/`: the `windows` and `cloud-filter` crates, one small exe, no runtime to
+install). It puts the drive in File Explorer's side pane through Windows' Cloud Files API, like OneDrive:
+
+- Files download when opened (with progress in Explorer); saves, new files and folders, renames, moves and deletes
+  go to the drive. Office's save-by-replace counts as one save of the same file, keeping its version history.
+- Changes made elsewhere arrive through `changes?after=N` every 30 s.
+- Tray icon: status, space and cost, Open in File Explorer, Open the web app (signed in), Check for changes now,
+  Update, start at sign-in, Uninstall.
+
+Install for a person: web app on Windows → **Get the Windows app** → Download (`Connect Drive.exe`, ARM or Intel/AMD,
+with the drive's address and a setup code written into the exe), open it (Windows warns: the exe isn't signed yet,
+so **More info** → **Run anyway**), click **Connect**. It installs itself for that user in
+`%LOCALAPPDATA%\Programs\<drive>`, with a Start menu entry and an entry in Settings > Apps.
+
+Build (on a Mac or Linux, no Windows needed): `windows/scripts/release.sh` builds both exes with `cargo-xwin`
+(`cargo install cargo-xwin`; it downloads Microsoft's C runtime and SDK libraries under their licence). The icon:
+`windows/scripts/make-icon.py`. Plan, status and lessons: [windows/PLAN.md](windows/PLAN.md),
+[windows/SPIKE.md](windows/SPIKE.md).
 
 ## License
 

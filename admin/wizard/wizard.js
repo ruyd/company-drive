@@ -54,7 +54,7 @@ function cloudflareLine() {
   if (c.loggedIn) {
     // the account the drive will be made on: impossible to miss
     return `<div class="account"><span class="hint">Signed in to</span><b>${esc(c.accountName || c.email || 'your Cloudflare account')}</b>
-    <span class="hint">The drive runs on this account, on Cloudflare’s free tier.</span></div>`;
+    <span class="hint">Drives run on this account, on Cloudflare’s free tier.</span></div>`;
   }
   return tokenSignIn(c);
 }
@@ -86,27 +86,41 @@ const cmpVersion = (a, b) => {
   return 0;
 };
 
-function drivesCard() {
-  if (!state.cloudflare?.loggedIn) return '';
-  if (state.drives == null) return '<p class="hint">Looking for drives on your Cloudflare account…</p>';
-  if (!state.drives.length) return '';
+// After sign-in, when the account already has drives: manage them (update, new access key) or set up another.
+// Not part of the setup stepper: setting up a new drive starts it.
+function homeScreen() {
+  const c = state.cloudflare;
+  const drives = state.drives ?? [];
   const row = (d) => {
     const older = d.version === 'older' || (d.version && cmpVersion(d.version, state.version) < 0);
-    const status = !d.version ? 'Couldn’t reach it' : d.version === 'older' ? 'An older version' : `Version ${esc(d.version)}`;
-    const action = older
-      ? `<button type="button" class="btn sm primary" data-update="${esc(d.worker)}"${state.busy ? ' disabled' : ''}>Update to ${esc(state.version)}</button>`
-      : d.version && cmpVersion(d.version, state.version) > 0
-        ? '<span class="pill">Newer than this wizard</span>'
-        : d.version ? '<span class="pill ok">✓ Up to date</span>' : '';
-    const newKey = state.cloudflare?.method === 'token' && d.version
+    const newer = d.version && d.version !== 'older' && cmpVersion(d.version, state.version) > 0;
+    const status = !d.version
+      ? '<span class="pill">Couldn’t reach it</span>'
+      : older
+        ? `<span class="pill warn">Update available${d.version !== 'older' ? `: ${esc(d.version)} → ${esc(state.version)}` : ` to ${esc(state.version)}`}</span>`
+        : newer ? `<span class="pill">Version ${esc(d.version)}, newer than this tool</span>` : `<span class="pill ok">✓ Up to date · ${esc(d.version)}</span>`;
+    const update = older
+      ? `<button type="button" class="btn sm primary" data-update="${esc(d.worker)}"${state.busy ? ' disabled' : ''}>Update</button>` : '';
+    const newKey = c?.method === 'token' && d.version
       ? `<button type="button" class="btn sm" data-newkey="${esc(d.worker)}" data-name="${esc(d.name)}"${state.busy ? ' disabled' : ''}>New access key</button>` : '';
-    return `<li style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line, #e5e7eb)">
-      <div style="flex:1 1 260px;min-width:0"><b>${esc(d.name)}</b><div class="hint" style="margin:2px 0 0">${d.url ? esc(d.url.replace('https://', '')) : esc(d.worker)} · ${esc(d.storage)} · ${status}</div></div>${newKey}${action}</li>`;
+    const where = d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.url.replace('https://', ''))}</a>` : esc(d.worker);
+    return `<li style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:14px 0;border-top:1px solid var(--line, #e5e7eb)">
+      <div style="flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:4px"><b style="font-size:16px">${esc(d.name)}</b>
+        <span class="hint" style="margin:0">${where} · ${esc(d.storage)}</span><span>${status}</span></div>
+      <div style="display:flex;gap:8px">${newKey}${update}</div></li>`;
   };
   return `<div class="card pad" style="margin-bottom:16px">
-  <h2>Existing drives</h2>
-  <p>Drives on this Cloudflare account. An update puts the new version online and keeps the files, the people and their keys. Members don’t need to do anything.${state.cloudflare?.method === 'token' ? ' Lost your access key? Get a new one.' : ''}</p>
-  <ul style="list-style:none;margin:0;padding:0">${state.drives.map(row).join('')}</ul>
+  <h2>Your drives</h2>
+  ${cloudflareLine()}
+  <ul style="list-style:none;margin:0;padding:0">${drives.map(row).join('')}</ul>
+  <p class="hint" style="margin:10px 0 0">An update puts this tool’s version (${esc(state.version || '')}) online and keeps the files, the people and their keys. Members don’t need to do anything.${c?.method === 'token' ? ' Lost the owner’s access key? Make a new one.' : ''}</p>
+  ${errorLine()}
+  <div class="row-end"><button type="button" class="btn" data-act="cf-signout"${state.busy ? ' disabled' : ''}>Use another account</button></div>
+</div>
+<div class="card pad">
+  <h2>Set up another drive</h2>
+  <p>A new drive with its own name, storage and people, on the same Cloudflare account.</p>
+  <div class="row-end"><button type="button" class="btn primary" data-act="new-drive"${state.busy ? ' disabled' : ''}>Set up a new drive</button></div>
 </div>`;
 }
 
@@ -149,7 +163,7 @@ function signinScreen() {
   const byToken = c?.method === 'token';
   const ready = c?.loggedIn;
   const canContinue = ready || (byToken && !c.accounts?.length);
-  return `${ready ? drivesCard() : ''}<div class="card pad">
+  return `<div class="card pad">
   <h2>${ready ? 'Your Cloudflare account' : 'Sign in to your Cloudflare account'}</h2>
   ${ready ? '' : '<p>The drive runs on your own Cloudflare account, on its free tier. No account yet? <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">Create one for free</a>.</p>'}
   ${ready || !byToken ? cloudflareLine() : tokenSignIn(c)}
@@ -372,10 +386,10 @@ function newKeyScreen() {
 const tokenDone = () => `<li>You can delete the Cloudflare token you pasted: <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">API Tokens</a>. For the next update, make a new one with the same link.</li>`;
 
 function render() {
-  const screens = { storage: storageScreen, signin: signinScreen, key: keyScreen, drive: driveScreen, run: runScreen, newkey: newKeyScreen };
+  const screens = { home: homeScreen, storage: storageScreen, signin: signinScreen, key: keyScreen, drive: driveScreen, run: runScreen, newkey: newKeyScreen };
   app.innerHTML = `<div style="display:flex;align-items:center;gap:12px"><div class="logo" aria-hidden="true">
     <svg width="18" height="18" viewBox="0 0 32 32"><path d="M22.5 24a5 5 0 0 0 .6-10A7.5 7.5 0 0 0 8.8 13.2 4.5 4.5 0 0 0 9.5 24z" fill="none" stroke="white" stroke-width="2.6" stroke-linejoin="round"/></svg></div>
-    <h1>${state.screen === 'newkey' ? 'New access key' : state.progress?.update ? 'Update your drive' : 'Set up your drive'}</h1></div>${state.progress?.update || state.screen === 'newkey' ? '' : stepper()}${screens[state.screen]()}`;
+    <h1>${state.screen === 'home' ? 'Company Drive Admin' : state.screen === 'newkey' ? 'New access key' : state.progress?.update ? 'Update your drive' : 'Set up your drive'}</h1></div>${state.progress?.update || state.screen === 'newkey' || state.screen === 'home' ? '' : stepper()}${screens[state.screen]()}`;
   const token = document.getElementById('cfToken');
   if (token && state.tokenDraft) token.value = state.tokenDraft; // keep what was pasted; it never leaves this page
   // the fields an error is about get a red border, and the first one the focus
@@ -488,7 +502,7 @@ app.addEventListener('click', async (e) => {
     if (state.cloudflare?.loggedIn && !state.error) {
       state.drives = null;
       await loadDrives();
-      if (!state.drives?.length) state.screen = 'storage';
+      state.screen = state.drives?.length ? 'home' : 'storage';
     }
     return render();
   }
@@ -524,10 +538,16 @@ app.addEventListener('click', async (e) => {
           // drives already on the account show here first; with none, straight on
           state.drives = null;
           await loadDrives();
-          if (!state.drives?.length) state.screen = 'storage';
+          state.screen = state.drives?.length ? 'home' : 'storage';
         }
       }
-    } else if (state.cloudflare?.loggedIn) state.screen = 'storage';
+    } else if (state.cloudflare?.loggedIn) {
+      // already signed in: the drives on the account first, if any
+      if (state.drives == null) await loadDrives();
+      state.screen = state.drives?.length ? 'home' : 'storage';
+    }
+  } else if (act === 'new-drive') {
+    state.screen = 'storage';
   } else if (act === 'storage-continue') {
     if (r2NoKeys()) state.error = R2_NO_KEYS;
     else if (autoR2Key()) {
@@ -546,7 +566,7 @@ app.addEventListener('click', async (e) => {
     state.inspection = null;
   } else if (act === 'to-key') state.screen = 'key';
   else if (act === 'back-storage') state.screen = 'storage';
-  else if (act === 'back-signin') state.screen = 'signin';
+  else if (act === 'back-signin') state.screen = state.drives?.length ? 'home' : 'signin';
   else if (act === 'back-key') { readDriveFields(); state.screen = autoR2Key() ? 'storage' : 'key'; }
   else if (act === 'other-key') { state.inspection = null; if (state.provider === 'r2') state.r2KeyFromFile = false; else state.keyFromFile = false; }
   else if (act === 'check-key' && state.provider === 'r2') {
@@ -607,8 +627,10 @@ app.addEventListener('click', async (e) => {
   } else if (act === 'back-drives') {
     state.progress = null;
     state.drives = null;
-    state.screen = 'signin';
-    loadDrives();
+    state.screen = 'home';
+    render();
+    await loadDrives();
+    if (!state.drives?.length) state.screen = 'signin';
   } else if (act === 'again') {
     state.inspection = null;
     state.keyFromFile = false;
@@ -627,7 +649,10 @@ api('state')
     if (s.inspection) { state.provider = s.inspection.provider ?? 'b2'; state.inspection = s.inspection; state.bucket = s.inspection.suggestedBucket ?? ''; }
     if (s.running) { state.screen = 'run'; poll(); }
     render();
-    loadDrives();
+    // already signed in (a token file): the drives on the account first, if any
+    loadDrives().then(() => {
+      if (state.screen === 'signin' && state.cloudflare?.loggedIn && state.drives?.length) { state.screen = 'home'; render(); }
+    });
   })
   .catch((e) => {
     state.error = e.message;
