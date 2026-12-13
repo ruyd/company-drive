@@ -189,7 +189,7 @@ pub fn install(drive_name: &str) -> Result<PathBuf, String> {
         }
         std::fs::copy(&exe, &target).map_err(|e| format!("couldn't install the app: {e}"))?;
     }
-    register(drive_name, &target);
+    register(drive_name, &target, true);
     log::line(&format!("installed at {}", target.display()));
     Ok(target)
 }
@@ -218,7 +218,14 @@ const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstal
 const LINK_KEY: &str = r"Software\Classes\companydrive";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
-fn register(drive_name: &str, exe: &Path) {
+/// The installed copy, at each start: its entries (version in Settings > Apps, shortcut, link, sign-in start)
+/// match this version and place, also after an update in place.
+pub fn refresh_registration(drive_name: &str) {
+    // start at sign-in stays as the person left it (the tray's checkbox)
+    if let Ok(exe) = std::env::current_exe() { register(drive_name, &exe, crate::tray::starts_at_login()); }
+}
+
+fn register(drive_name: &str, exe: &Path, start_at_sign_in: bool) {
     let exe_q = format!("\"{}\"", exe.display());
     with_key(UNINSTALL_KEY, |k| {
         reg_set(k, "DisplayName", drive_name);
@@ -235,7 +242,7 @@ fn register(drive_name: &str, exe: &Path) {
         reg_set(k, "URL Protocol", "");
     });
     with_key(&format!(r"{LINK_KEY}\shell\open\command"), |k| reg_set(k, "", &format!("{exe_q} \"%1\"")));
-    with_key(RUN_KEY, |k| reg_set(k, "CompanyDrive", &exe_q));
+    if start_at_sign_in { with_key(RUN_KEY, |k| reg_set(k, "CompanyDrive", &exe_q)); }
     let _ = make_shortcut(drive_name, exe);
 }
 

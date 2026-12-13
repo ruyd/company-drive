@@ -74,6 +74,8 @@ fn run(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
+    setup::refresh_registration(cfg.drive_name.as_deref().unwrap_or("Company Drive"));
+
     // one copy per Windows user
     let _guard = unsafe { CreateMutexW(None, true, &HSTRING::from("Local\\CompanyDrive")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {

@@ -77,6 +77,7 @@ pub fn run(shared: Arc<Shared>) {
     }
 
     let mut newer_shown = false;
+    let mut updating = false;
     unsafe {
         let timer = SetTimer(None, 0, 1000, None);
         let mut msg = MSG::default();
@@ -100,7 +101,10 @@ pub fn run(shared: Arc<Shared>) {
                     newer.set_text("Updating…");
                     let api = shared.api.lock().unwrap().clone();
                     match api.map(|a| crate::setup::update(&a)) {
-                        Some(Ok(())) => PostQuitMessage(0), // the new version opens and takes over
+                        Some(Ok(())) => {
+                            updating = true;
+                            PostQuitMessage(0); // the new version opens and takes over
+                        }
                         Some(Err(e)) => {
                             log::line(&format!("update: {e}"));
                             crate::setup::warn("Couldn't update", &format!("{e}\n\nOn the drive's web page, choose Get the Windows app."));
@@ -148,7 +152,7 @@ pub fn run(shared: Arc<Shared>) {
         }
         let _ = KillTimer(None, timer);
     }
-    log::line("quit from the tray");
+    log::line(if updating { "restarting as the new version" } else { "quit from the tray" });
 }
 
 fn ago(t: Instant) -> String {
@@ -186,7 +190,7 @@ fn open_web_app(shared: &Shared) {
     shell_open(&url);
 }
 
-fn starts_at_login() -> bool {
+pub fn starts_at_login() -> bool {
     unsafe {
         let mut key = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(RUN_KEY), None, KEY_READ, &mut key).is_err() { return false }
