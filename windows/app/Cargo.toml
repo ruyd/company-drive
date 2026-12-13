@@ -1,6 +1,6 @@
 [package]
 name = "company-drive"
-version = "0.2.21"
+version = "0.2.22"
 edition = "2024"
 description = "Company Drive for Windows: the company's drive in File Explorer"
 license = "MIT"
