@@ -276,7 +276,13 @@ pub fn uninstall() -> Result<(), String> {
     }
     with_key(RUN_KEY, |k| unsafe { let _ = windows::Win32::System::Registry::RegDeleteValueW(k, &HSTRING::from("CompanyDrive")); });
     if let Some(link) = start_menu_link(&name) { let _ = std::fs::remove_file(link); }
-    // the exe can't delete itself while it runs: a short-lived cmd does it after this process ends
+    tell("Company Drive", &if kept > 0 {
+        format!("{name} was removed from this PC. {kept} file(s) that weren't uploaded yet were kept in its folder.")
+    } else {
+        format!("{name} was removed from this PC.")
+    });
+    // the exe can't delete itself while it runs: a short-lived cmd does it just after this process ends
+    // (started only after the message above is closed, which kept the exe in use before)
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let _ = std::process::Command::new("cmd")
@@ -285,11 +291,6 @@ pub fn uninstall() -> Result<(), String> {
                 .spawn();
         }
     }
-    tell("Company Drive", &if kept > 0 {
-        format!("{name} was removed from this PC. {kept} file(s) that weren't uploaded yet were kept in its folder.")
-    } else {
-        format!("{name} was removed from this PC.")
-    });
     Ok(())
 }
 

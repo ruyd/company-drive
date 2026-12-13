@@ -399,8 +399,9 @@ impl Drive {
             .mark_in_sync()
     }
 
+    // Windows refuses placeholders without an identity ("the cloud operation is invalid"), folders too.
     fn folder_placeholder(name: &str) -> PlaceholderCreateInfo {
-        PlaceholderCreateInfo::new(name).metadata(Metadata::directory()).mark_in_sync()
+        PlaceholderCreateInfo::new(name).metadata(Metadata::directory()).blob(b"folder".to_vec()).mark_in_sync()
     }
 
     // ---- changes made elsewhere ----
@@ -526,7 +527,7 @@ impl Drive {
                 Err(e) => return Err(e),
             }
             let mut p = Placeholder::from(ordinary_handle(path, true).map_err(|e| e.to_string())?);
-            p.convert_to_placeholder(ConvertOptions::default().mark_in_sync(), None).map_err(|e| e.to_string())?;
+            p.convert_to_placeholder(ConvertOptions::default().mark_in_sync().blob(b"folder".to_vec()), None).map_err(|e| e.to_string())?;
             log::line(&format!("new folder {folder}"));
             // what was already inside (a folder copied in) follows
             if let Ok(entries) = std::fs::read_dir(path) {
