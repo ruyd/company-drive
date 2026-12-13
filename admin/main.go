@@ -125,6 +125,7 @@ func main() {
 	noOpen := flag.Bool("no-open", false, "don't open the browser")
 	portFlag := flag.Int("port", 0, "port on 127.0.0.1 (default: any free one)")
 	flag.Parse()
+	checkLatestAdmin()
 	if *keyFile != "" {
 		v := readEnvFile(*keyFile)
 		if v["S3_ACCESS_KEY_ID"] != "" && v["S3_SECRET_ACCESS_KEY"] != "" {
@@ -855,7 +856,7 @@ func handle(w http.ResponseWriter, req *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		writeJSON(w, 200, map[string]any{"cloudflare": who(), "keyFromFile": session.key != nil && session.key.FromFile,
-			"r2KeyFromFile": session.r2File != nil, "inspection": session.inspection, "running": running()})
+			"r2KeyFromFile": session.r2File != nil, "inspection": session.inspection, "running": running(), "newerAdmin": newerAdmin(), "version": payloadText("version.txt")})
 
 	case "POST /api/cloudflare/token":
 		mu.Lock()

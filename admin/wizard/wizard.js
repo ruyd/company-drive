@@ -387,9 +387,12 @@ const tokenDone = () => `<li>You can delete the Cloudflare token you pasted: <a 
 
 function render() {
   const screens = { home: homeScreen, storage: storageScreen, signin: signinScreen, key: keyScreen, drive: driveScreen, run: runScreen, newkey: newKeyScreen };
+  const newer = state.newerAdmin
+    ? `<div class="account" style="margin:0 0 16px;border-left-color:#B45309"><b>Company Drive Admin ${esc(state.newerAdmin.version)} is available</b>
+      <span class="hint">This one puts version ${esc(state.version || '')} online. <a href="${esc(state.newerAdmin.url)}" target="_blank" rel="noopener">Download the new one</a>, close this window and open that one.</span></div>` : '';
   app.innerHTML = `<div style="display:flex;align-items:center;gap:12px"><div class="logo" aria-hidden="true">
     <svg width="18" height="18" viewBox="0 0 32 32"><path d="M22.5 24a5 5 0 0 0 .6-10A7.5 7.5 0 0 0 8.8 13.2 4.5 4.5 0 0 0 9.5 24z" fill="none" stroke="white" stroke-width="2.6" stroke-linejoin="round"/></svg></div>
-    <h1>${state.screen === 'home' ? 'Company Drive Admin' : state.screen === 'newkey' ? 'New access key' : state.progress?.update ? 'Update your drive' : 'Set up your drive'}</h1></div>${state.progress?.update || state.screen === 'newkey' || state.screen === 'home' ? '' : stepper()}${screens[state.screen]()}`;
+    <h1>${state.screen === 'home' ? 'Company Drive Admin' : state.screen === 'newkey' ? 'New access key' : state.progress?.update ? 'Update your drive' : 'Set up your drive'}</h1></div>${state.progress?.update || state.screen === 'newkey' || state.screen === 'home' ? '' : stepper()}${newer}${screens[state.screen]()}`;
   const token = document.getElementById('cfToken');
   if (token && state.tokenDraft) token.value = state.tokenDraft; // keep what was pasted; it never leaves this page
   // the fields an error is about get a red border, and the first one the focus
@@ -646,6 +649,10 @@ api('state')
     state.cloudflare = s.cloudflare;
     state.keyFromFile = s.keyFromFile;
     state.r2KeyFromFile = s.r2KeyFromFile;
+    state.newerAdmin = s.newerAdmin;
+    state.version ??= s.version;
+    // GitHub answers a moment after start: ask again once
+    if (!s.newerAdmin) setTimeout(() => api('state').then((t) => { if (t.newerAdmin) { state.newerAdmin = t.newerAdmin; render(); } }).catch(() => {}), 4000);
     if (s.inspection) { state.provider = s.inspection.provider ?? 'b2'; state.inspection = s.inspection; state.bucket = s.inspection.suggestedBucket ?? ''; }
     if (s.running) { state.screen = 'run'; poll(); }
     render();

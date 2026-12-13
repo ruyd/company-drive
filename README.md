@@ -72,6 +72,9 @@ npx wrangler r2 bucket lifecycle add <bucket> stale-uploads-1d "_system/uploads/
 npx wrangler r2 bucket lifecycle add <bucket> shares-31d "_system/shares/" --expire-days 31
 ```
 
+**Download:** [GitHub Releases](https://github.com/ruyd/company-drive/releases/latest) has Company Drive Admin for Mac,
+Windows and Linux, plus the Mac and Windows apps. Admin tells you when a newer release is out.
+
 **New drive, the easy way:** Company Drive Admin, one file for Mac, Windows and Linux ([admin/](admin/README.md)),
 opens the setup wizard: sign in to Cloudflare with a token, pick Cloudflare R2 or Backblaze B2 (paste its key), and it makes the bucket, a key limited to it, the database and the drive, then checks it
 works. See [docs/setup-wizard.md](docs/setup-wizard.md); B2 prices and trade-offs in [docs/backblaze-b2.md](docs/backblaze-b2.md).
