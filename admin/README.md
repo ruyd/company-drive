@@ -19,6 +19,7 @@ on 127.0.0.1 and opens it in the browser.
 ```sh
 sh prepare.sh        # release step: bundle the Worker, copy web app, migrations, wizard (needs Node + api/ packages)
 sh build.sh          # binaries for Mac, Windows (arm64/x64) and Linux in dist/
+NOTARY_PROFILE=<p> sh notarize.sh   # sign and notarize the two Mac binaries (Developer ID)
 go run . --no-open   # run it here; --key-file F, --token-file F, --port N
 ```
 
