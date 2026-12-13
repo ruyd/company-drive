@@ -85,7 +85,12 @@ open, saves upload, and a tray icon replaces the Mac's menu bar panel.
    page offers the Windows app on Windows ("Get the Windows app", ARM or Intel/AMD), switchable to the Mac.
    `windows/scripts/release.sh` builds both exes on the Mac; Admin's prepare.sh bundles them.
    Tested in the VM: a personalized download on an already-connected PC installed itself and registered
-   everything. Still to test once a drive serves it: the connect prompt with a real code, Update, uninstall.
+   everything. **End to end on SodaPop (0.2.19, Ruy, 13 Dec):** clean VM → signed in on the web → Get the
+   Windows app → download → connect with the real code → installed, drive and folders in Explorer → tray
+   Uninstall → nothing left (app, folders, key, Explorer entry, Settings > Apps, sign-in start, link,
+   shortcut). Fixed on the way: install over a running copy, uninstall closing the app, folder placeholders
+   needing an identity, uninstall deleting its own exe. Still untested: Update in place, the companydrive://
+   link from the web page.
 5. **Release.** `windows/scripts/release.sh` builds both exes on the Mac; Admin's `prepare.sh` copies them into the
    payload; version from `api/src/version.ts`. README and docs.
 
