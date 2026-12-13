@@ -6,11 +6,11 @@ set -e
 cd "$(dirname "$0")"
 rm -rf payload && mkdir -p payload/worker payload/web payload/migrations payload/wizard
 (cd ../api && env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID WRANGLER_HIDE_BANNER=true \
-  npx wrangler deploy --dry-run --outdir ../setup-go/payload/worker >/dev/null)
+  npx wrangler deploy --dry-run --outdir ../admin/payload/worker >/dev/null)
 rm -f payload/worker/README.md payload/worker/index.js.map
 cp -R ../web/. payload/web/
 cp ../api/migrations/*.sql payload/migrations/
-cp ../setup/index.html ../setup/wizard.js payload/wizard/
+cp wizard/index.html wizard/wizard.js payload/wizard/
 sed -n "s/.*APP_VERSION = '\(.*\)'.*/\1/p" ../api/src/version.ts > payload/version.txt
 sed -n 's/^compatibility_date = "\(.*\)"/\1/p' ../api/wrangler.toml > payload/compatibility_date.txt
 # The Mac app of the same version, served by every drive this release sets up or updates (/download/mac).

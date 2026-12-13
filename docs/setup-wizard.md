@@ -1,6 +1,6 @@
 # Company Drive Admin: the setup wizard
 
-Company Drive Admin is one file for Mac, Windows or Linux (built from [setup-go/](../setup-go/README.md)); nothing to
+Company Drive Admin is one file for Mac, Windows or Linux (built from [admin/](../admin/README.md)); nothing to
 install. It opens a page on this computer at a local address with a one-time token in the link, so no other website
 can drive it. The steps: sign in to Cloudflare, where the files live, a key (skipped for R2), the drive's name and your
 email, then setup. The drive, its web page and its database run on Cloudflare's free tier whatever storage you pick.

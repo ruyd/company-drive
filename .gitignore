@@ -7,5 +7,5 @@ mac/build/
 mac/*.xcodeproj/
 .env*
 !.env.example
-setup-go/payload/
-setup-go/dist/
+admin/payload/
+admin/dist/
