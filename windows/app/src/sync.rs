@@ -195,6 +195,43 @@ pub fn inspect(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Uninstalling: the drive leaves Explorer, and its folder goes too, except files that weren't uploaded yet
+/// (kept where they are). Returns how many were kept.
+pub fn remove_drive_folder(cfg: &Config) -> usize {
+    let name = cfg.drive_name.clone().unwrap_or_else(|| "Company Drive".into());
+    let root = match std::env::var("USERPROFILE") { Ok(p) => PathBuf::from(p).join(safe_name(&name)), Err(_) => return 0 };
+    // what is safely on the drive: placeholders in sync (files) and folders
+    let mut synced: Vec<PathBuf> = Vec::new();
+    let mut kept = 0;
+    fn walk(dir: &Path, synced: &mut Vec<PathBuf>, kept: &mut usize) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, synced, kept);
+                continue;
+            }
+            let in_sync = ordinary_handle(&p, false)
+                .ok()
+                .and_then(|h| Placeholder::from(h).info().ok().flatten())
+                .is_some_and(|i| i.is_in_sync());
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if in_sync || local_only(&name) { synced.push(p) } else { *kept += 1 }
+        }
+    }
+    walk(&root, &mut synced, &mut kept);
+    let _ = disconnect_quietly(cfg);
+    for p in &synced { let _ = std::fs::remove_file(p); }
+    fn prune(dir: &Path) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() { if e.path().is_dir() { prune(&e.path()); } }
+        }
+        let _ = std::fs::remove_dir(dir); // only if empty
+    }
+    prune(&root);
+    kept
+}
+
 /// Removes this PC's drive from Explorer (files not yet uploaded stay in the folder).
 pub fn disconnect_quietly(cfg: &Config) -> Result<(), String> {
     let id = sync_root_id(cfg)?;

@@ -10,6 +10,7 @@
 //!   Version 0.2.17 is on the drive     (only when the drive has a newer app)
 //!   ─────
 //!   Start when I sign in to Windows    (checkbox)
+//!   Uninstall SodaPop Drive…           (asks first)
 //!   Quit SodaPop Drive
 //!   Version 0.2.16
 use std::{sync::Arc, time::Instant};
@@ -50,13 +51,14 @@ pub fn run(shared: Arc<Shared>) {
     let check = MenuItem::new("Check for changes now", true, None);
     let newer = MenuItem::new("", false, None);
     let at_login = CheckMenuItem::new("Start when I sign in to Windows", true, starts_at_login(), None);
+    let uninstall = MenuItem::new("Uninstall…", true, None);
     let quit = MenuItem::new("Quit", true, None);
     let version = MenuItem::new(format!("Version {VERSION}"), false, None);
 
     let menu = Menu::new();
     let _ = menu.append_items(&[
         &title, &status, &usage, &PredefinedMenuItem::separator(), &open_explorer, &open_web, &check,
-        &PredefinedMenuItem::separator(), &at_login, &quit, &version,
+        &PredefinedMenuItem::separator(), &at_login, &uninstall, &quit, &version,
     ]);
     let tray = TrayIconBuilder::new().with_menu(Box::new(menu.clone())).with_tooltip("Company Drive").with_icon(icon).build();
     let tray = match tray {
@@ -105,6 +107,11 @@ pub fn run(shared: Arc<Shared>) {
                         }
                         None => {}
                     }
+                } else if id == uninstall.id() {
+                    // a separate run of this exe asks first; on Yes it closes this one and removes everything
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).arg("uninstall").spawn();
+                    }
                 } else if id == quit.id() {
                     PostQuitMessage(0);
                 }
@@ -115,6 +122,7 @@ pub fn run(shared: Arc<Shared>) {
             if !st.drive_name.is_empty() {
                 title.set_text(&st.drive_name);
                 quit.set_text(format!("Quit {}", st.drive_name));
+                uninstall.set_text(format!("Uninstall {}…", st.drive_name));
             }
             let line = match (&st.problem, st.last_check) {
                 (Some(p), _) => p.clone(),

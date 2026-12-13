@@ -67,9 +67,9 @@ fn run(args: &[String]) -> Result<(), String> {
         let name = cfg.drive_name.clone().or(from_download).unwrap_or_else(|| {
             api::Api::new(&cfg.api_base, &cfg.token().unwrap_or_default()).branding().map(|b| b.name).unwrap_or_else(|_| "Company Drive".into())
         });
+        // a copy already running from there (an older version) makes way first
+        if let Some(target) = setup::install_path(&name) { stop_running(&target); }
         let installed = setup::install(&name)?;
-        // an older copy still running there is asked to make way
-        stop_other_copies();
         setup::reopen(&installed)?;
         return Ok(());
     }
@@ -91,18 +91,16 @@ fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-// Other running copies of the app (an older version, before an install over it).
-fn stop_other_copies() {
+// Ends a running copy of the installed app (not this process): taskkill by its file name.
+pub fn stop_running(installed: &std::path::Path) {
+    let Some(name) = installed.file_name() else { return };
     let me = std::process::id();
     let _ = std::process::Command::new("taskkill")
-        .args(["/f", "/fi", &format!("PID ne {me}"), "/fi", "IMAGENAME eq company-drive.exe"])
+        .args(["/f", "/fi"])
+        .arg(format!("IMAGENAME eq {}", name.to_string_lossy()))
+        .args(["/fi"])
+        .arg(format!("PID ne {me}"))
         .output();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(name) = exe.file_name() {
-            let _ = std::process::Command::new("taskkill")
-                .args(["/f", "/fi", &format!("PID ne {me}"), "/fi"])
-                .arg(format!("IMAGENAME eq {}", name.to_string_lossy()))
-                .output();
-        }
-    }
+    // give Windows a moment to release the file
+    std::thread::sleep(std::time::Duration::from_millis(800));
 }

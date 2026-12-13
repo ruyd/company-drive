@@ -261,12 +261,14 @@ fn make_shortcut(drive_name: &str, exe: &Path) -> Result<(), String> {
 /// "company-drive uninstall" (Settings > Apps): the drive leaves File Explorer, the app and its entries go.
 /// Files not yet uploaded stay in the drive's folder.
 pub fn uninstall() -> Result<(), String> {
-    if !ask("Uninstall Company Drive?", "The drive leaves File Explorer and this PC forgets its key. Files on the drive stay there; files here that weren't uploaded yet stay in the folder.") {
-        return Ok(());
-    }
     let cfg = config::Config::load().ok();
     let name = cfg.as_ref().and_then(|c| c.drive_name.clone()).unwrap_or_else(|| "Company Drive".into());
-    if let Some(cfg) = &cfg { let _ = crate::sync::disconnect_quietly(cfg); }
+    if !ask(&format!("Uninstall {name}?"), &format!("{name} leaves File Explorer and this PC forgets its key. Files on the drive stay there; files here that weren't uploaded yet stay in the folder.")) {
+        return Ok(());
+    }
+    // the running app (tray) first: it holds the drive's connection
+    if let Ok(exe) = std::env::current_exe() { crate::stop_running(&exe); }
+    let kept = cfg.as_ref().map(|c| crate::sync::remove_drive_folder(c)).unwrap_or(0);
     let _ = config::Config::forget();
     unsafe {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(UNINSTALL_KEY));
@@ -283,7 +285,11 @@ pub fn uninstall() -> Result<(), String> {
                 .spawn();
         }
     }
-    tell("Company Drive", &format!("{name} was removed from this PC."));
+    tell("Company Drive", &if kept > 0 {
+        format!("{name} was removed from this PC. {kept} file(s) that weren't uploaded yet were kept in its folder.")
+    } else {
+        format!("{name} was removed from this PC.")
+    });
     Ok(())
 }
 
