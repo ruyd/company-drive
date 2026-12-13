@@ -50,6 +50,17 @@ pub struct Setup {
 #[derive(Deserialize)]
 pub struct Branding {
     pub name: String,
+    pub version: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct Usage {
+    pub summary: String,
+}
+
+#[derive(Deserialize)]
+struct SigninCode {
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -154,6 +165,19 @@ impl Api {
 
     pub fn branding(&self) -> Result<Branding, String> {
         self.get("api/v1/branding")
+    }
+
+    pub fn usage(&self) -> Result<Usage, String> {
+        self.get("api/v1/usage")
+    }
+
+    /// A one-time code (60 s) the drive's web page trades for a browser key: "Open the web app" signed in.
+    pub fn web_signin_code(&self) -> Result<String, String> {
+        Ok(self.post::<SigninCode>("api/v1/web-signin", serde_json::json!({}))?.code)
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
     }
 
     /// One folder ("" = the top, else "Sales/"), all pages.

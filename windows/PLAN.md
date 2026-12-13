@@ -66,6 +66,11 @@ open, saves upload, and a tray icon replaces the Mac's menu bar panel.
 3. **Tray app.** Tray icon and menu (status, usage, actions above), start at login (HKCU Run key), single instance,
    Open the web app signed in, Update from the drive (download `/download/windows`, check, swap, restart),
    version in the menu. Problem states (offline, key refused) shown in the menu and icon.
+   **Built 13 Dec 2026** (`tray.rs`, `tray-icon` crate; 1.1 MB): tray icon and menu (drive name, status, space
+   and cost, Open in File Explorer, Open the web app signed in, Check for changes now, "Version X is on the
+   drive" when newer, Start when I sign in to Windows (on by default), Quit, version); windows subsystem (no
+   console; a terminal still gets the output); one copy per user. Renamed folders are confirmed in sync (they
+   showed "sync pending"). Ruy saw the menu in the VM. Update in place waits for /download/windows (phase 4).
 4. **Install and connect.** The drive serves `/download/windows` (Admin bundles the exes like the Mac DMG) and
    personalizes it with the drive address, name and a live setup code (a fixed-size placeholder in the exe's
    resources or an appended block, patched by the Worker; to decide in this phase). First launch asks "Connect

@@ -41,8 +41,32 @@ struct PendingDelete {
     since: Instant,
 }
 
+/// What the tray menu shows; written by the sync engine.
+#[derive(Default, Clone)]
+pub struct Status {
+    pub drive_name: String,
+    pub root: PathBuf,
+    pub last_check: Option<Instant>,
+    pub problem: Option<String>,
+    pub usage: Option<String>,
+    pub drive_version: Option<String>,
+}
+
+pub struct Shared {
+    pub status: Mutex<Status>,
+    /// "Check for changes now": wakes the change poll.
+    pub check_now: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    pub api: Mutex<Option<Arc<api::Api>>>,
+}
+
+impl Shared {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self { status: Mutex::new(Status::default()), check_now: Mutex::new(None), api: Mutex::new(None) })
+    }
+}
+
 struct Drive {
-    api: api::Api,
+    api: Arc<api::Api>,
     root: PathBuf,
     /// Change numbers this PC made: already applied here, so skipped when they come back in the change log.
     own: Mutex<VecDeque<i64>>,
@@ -54,12 +78,21 @@ struct Drive {
     reborn: Mutex<HashMap<PathBuf, String>>,
 }
 
-pub fn run() -> Result<(), String> {
+pub fn run(shared: Arc<Shared>) -> Result<(), String> {
     let mut cfg = Config::load()?;
-    let name = api::Api::new(&cfg.api_base, &cfg.token()?).branding().map(|b| b.name).unwrap_or_else(|_| "Company Drive".into());
+    let api = Arc::new(api::Api::new(&cfg.api_base, &cfg.token()?));
+    let branding = api.branding().ok();
+    let name = branding.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "Company Drive".into());
     let root = PathBuf::from(std::env::var("USERPROFILE").map_err(|_| "no USERPROFILE")?).join(safe_name(&name));
+    {
+        let mut st = shared.status.lock().unwrap();
+        st.drive_name = name.clone();
+        st.root = root.clone();
+        st.drive_version = branding.and_then(|b| b.version);
+    }
+    *shared.api.lock().unwrap() = Some(api.clone());
     let drive = Arc::new(Drive {
-        api: api::Api::new(&cfg.api_base, &cfg.token()?),
+        api: api.clone(),
         root: root.clone(),
         own: Mutex::new(Drive::load_own()),
         dirty: Mutex::new(HashMap::new()),
@@ -89,6 +122,7 @@ pub fn run() -> Result<(), String> {
         .connect(&root, Filter(drive.clone()))
         .map_err(|e| format!("couldn't connect the drive: {e}"))?;
     log::line("connected");
+    mark_folders_in_sync(&root, 8);
 
     // uploads and deletes made here
     let worker = drive.clone();
@@ -104,6 +138,9 @@ pub fn run() -> Result<(), String> {
             let _ = cfg.save();
         }
     }
+    let (wake, woken) = std::sync::mpsc::channel::<()>();
+    *shared.check_now.lock().unwrap() = Some(wake);
+    let mut rounds = 0u32;
     loop {
         match drive.api.changes(cfg.latest_change) {
             Ok((changes, latest)) => {
@@ -114,11 +151,44 @@ pub fn run() -> Result<(), String> {
                     cfg.latest_change = latest;
                     let _ = cfg.save();
                 }
+                let mut st = shared.status.lock().unwrap();
+                st.last_check = Some(Instant::now());
+                st.problem = None;
             }
-            Err(e) => log::line(&format!("checking for changes: {e}")),
+            Err(e) => {
+                log::line(&format!("checking for changes: {e}"));
+                shared.status.lock().unwrap().problem = Some(if e.contains("key") {
+                    "This PC's key was not accepted. Connect it again.".into()
+                } else {
+                    "Can't reach the drive. Changes upload when the connection is back.".into()
+                });
+            }
         }
-        thread::sleep(Duration::from_secs(POLL_SECONDS));
+        // usage and the drive's version every 5 minutes (and on "Check for changes now")
+        if rounds % 10 == 0 {
+            if let Ok(u) = drive.api.usage() { shared.status.lock().unwrap().usage = Some(u.summary); }
+            if let Ok(b) = drive.api.branding() { shared.status.lock().unwrap().drive_version = b.version; }
+        }
+        rounds += 1;
+        if woken.recv_timeout(Duration::from_secs(POLL_SECONDS)).is_ok() {
+            rounds = 0;
+        }
     }
+}
+
+/// Diagnostics: the sync state of each item in a folder (company-drive inspect <folder>).
+pub fn inspect(dir: &Path) -> Result<(), String> {
+    for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let p = e.path();
+        let folder = p.is_dir();
+        let state = ordinary_handle(&p, folder)
+            .map_err(|e| e.to_string())
+            .and_then(|h| Placeholder::from(h).info().map_err(|e| e.to_string()))
+            .map(|i| match i { Some(i) => format!("placeholder, in sync: {}", i.is_in_sync()), None => "not a placeholder".into() })
+            .unwrap_or_else(|e| format!("? {e}"));
+        println!("{}{}  {state}", p.file_name().unwrap_or_default().to_string_lossy(), if folder { "\\" } else { "" });
+    }
+    Ok(())
 }
 
 pub fn disconnect() -> Result<(), String> {
@@ -206,6 +276,24 @@ fn ordinary_handle(path: &Path, folder: bool) -> std::io::Result<std::fs::File> 
         .share_mode(FILE_SHARE_ALL)
         .custom_flags(if folder { FILE_FLAG_BACKUP_SEMANTICS } else { 0 })
         .open(path)
+}
+
+fn mark_folder_in_sync(path: &Path) {
+    if let Ok(handle) = ordinary_handle(path, true) {
+        let _ = Placeholder::from(handle).mark_in_sync(true, None);
+    }
+}
+
+/// Folders left "sync pending" by earlier versions (renamed before renames were confirmed).
+fn mark_folders_in_sync(dir: &Path, depth: u32) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if attributes(&p).is_some_and(|a| a & FILE_ATTRIBUTE_DIRECTORY != 0 && a & FILE_ATTRIBUTE_REPARSE_POINT != 0) {
+            mark_folder_in_sync(&p);
+            if depth > 0 { mark_folders_in_sync(&p, depth - 1); }
+        }
+    }
 }
 
 fn attributes(path: &Path) -> Option<u32> {
@@ -528,6 +616,13 @@ impl SyncFilter for Filter {
             _ => {}
         }
         ticket.pass().map_err(|_| CloudErrorKind::Unsuccessful)
+    }
+
+    // After a rename Windows shows a folder as "sync pending" until the provider confirms it (the move is
+    // already on the drive, by rename() above or because it came from there).
+    fn renamed(&self, request: Request, _info: info::Renamed) {
+        let path = request.path();
+        if path.is_dir() { mark_folder_in_sync(&path); }
     }
 
     // Files written or created here: uploaded once quiet (see Drive::flush).
