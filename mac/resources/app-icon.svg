@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Company Drive Setup. macOS grid: 824 px body, 100 px margin, rounded square. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3D6FF0"/>
+      <stop offset="1" stop-color="#173C9E"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".18"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity=".28"/>
+    </filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0B1F5C" flood-opacity=".35"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" filter="url(#shadow)" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="url(#sheen)"/>
+  <!-- the drive's cloud (same shape as the wizard's logo), filled white -->
+  <g filter="url(#soft)">
+    <path fill="#fff" d="M22.5 24a5 5 0 0 0 .6-10A7.5 7.5 0 0 0 8.8 13.2 4.5 4.5 0 0 0 9.5 24z" transform="translate(512 540) scale(25) translate(-16 -17.5)"/>
+  </g>
+  <!-- up arrow: set up / update -->
+  <g fill="none" stroke="#1F4FD1" stroke-width="52" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M512 652V528"/>
+    <path d="M452 584l60-60 60 60"/>
+  </g>
+</svg>

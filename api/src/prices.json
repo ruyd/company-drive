@@ -1,0 +1,34 @@
+{
+  "_about": "Storage prices the drive uses for its usage and cost page (USD). PRICES in wrangler.toml picks the provider (default r2). Change them here if a provider changes its prices. free_downloads_x_stored: downloads are free up to this many times what you store (null = always free), then download_per_gb.",
+  "checked": "2026-12-12",
+  "r2": {
+    "storage_per_gb_month": 0.015,
+    "class_a_per_million": 4.5,
+    "class_b_per_million": 0.36,
+    "free_storage_gb_month": 10,
+    "free_class_a": 1000000,
+    "free_class_b": 10000000,
+    "gb_bytes": 1000000000,
+    "source": "https://developers.cloudflare.com/r2/pricing/",
+    "confidence": "official page",
+    "name": "Cloudflare R2",
+    "free_downloads_x_stored": null,
+    "download_per_gb": 0,
+    "min_days": 0
+  },
+  "b2": {
+    "name": "Backblaze B2",
+    "storage_per_gb_month": 0.00695,
+    "class_a_per_million": 0,
+    "class_b_per_million": 0,
+    "free_storage_gb_month": 10,
+    "free_class_a": 0,
+    "free_class_b": 0,
+    "free_downloads_x_stored": 3,
+    "download_per_gb": 0.01,
+    "min_days": 0,
+    "gb_bytes": 1000000000,
+    "source": "https://www.backblaze.com/cloud-storage/pricing",
+    "confidence": "official page (US West rates)"
+  }
+}

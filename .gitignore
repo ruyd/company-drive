@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.log
+.DS_Store
+mac/build/
+mac/*.xcodeproj/
+.env*
+!.env.example
+setup-go/payload/
+setup-go/dist/

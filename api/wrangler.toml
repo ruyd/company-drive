@@ -1,0 +1,31 @@
+name = "companyx-drive-api"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+DRIVE_NAME = "CompanyX Drive"
+BUCKET_NAME = "companyx-drive-test"
+# Your Cloudflare account ID (Company Drive Admin fills these in when it sets a drive up).
+ACCOUNT_ID = "your-cloudflare-account-id"
+# "dev" until Cloudflare Access is set up; then "access" + ACCESS_TEAM_DOMAIN + ACCESS_AUD.
+AUTH_MODE = "dev"
+# Days to keep replaced and deleted versions (match the R2 lifecycle rule on _versions/).
+VERSION_DAYS = "30"
+
+[[r2_buckets]]
+binding = "DRIVE"
+bucket_name = "companyx-drive-test"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "companyx-drive"
+database_id = "your-d1-database-id"
+migrations_dir = "migrations"
+
+# The web app: static files in ../web. The Worker runs first only for the API and share links.
+[assets]
+directory = "../web"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/s/*", "/download/*"]

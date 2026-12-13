@@ -1,0 +1,75 @@
+name: CompanyDrive
+options:
+  bundleIdPrefix: dev.ruy.companydrive
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: 7X36HVTXYB
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "Developer ID Application"
+    ENABLE_HARDENED_RUNTIME: YES
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.2.15"
+    CURRENT_PROJECT_VERSION: "1"
+  configs:
+    Release:
+      # no debugger entitlement in builds people install (notarization refuses it)
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+targets:
+  CompanyDrive:
+    type: application
+    platform: macOS
+    sources: [App, Shared]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Company Drive
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        # menu bar app: no Dock icon
+        LSUIElement: true
+        # "Open on my Mac" in the web app: companydrive://open?path=Sales/Q1%20plan.docx
+        # (companyxdrive:// still works: links sent before the rename)
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.ruy.companydrive.open
+            CFBundleURLSchemes: [companydrive, companyxdrive]
+    entitlements:
+      path: App/CompanyDrive.entitlements
+      properties:
+        # the old group too, only to carry over the sign-in of "CompanyX Drive" (the app's name before 0.2)
+        com.apple.security.application-groups: [7X36HVTXYB.dev.ruy.companydrive, 7X36HVTXYB.dev.ruy.companyxdrive]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ruy.companydrive
+        PRODUCT_NAME: Company Drive
+        # App/Assets.xcassets, made from resources/app-icon.png (resources/app-icon.svg is the source)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: DriveExtension
+  DriveExtension:
+    type: app-extension
+    platform: macOS
+    sources: [Extension, Shared]
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: Company Drive
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.fileprovider-nonui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FileProviderExtension
+          NSExtensionFileProviderDocumentGroup: 7X36HVTXYB.dev.ruy.companydrive
+          NSExtensionFileProviderSupportsEnumeration: true
+    entitlements:
+      path: Extension/FileProvider.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.application-groups: [7X36HVTXYB.dev.ruy.companydrive]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ruy.companydrive.fileprovider
+        PRODUCT_NAME: DriveExtension
