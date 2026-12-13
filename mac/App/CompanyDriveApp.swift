@@ -138,6 +138,7 @@ final class DriveState: ObservableObject {
     private func startOverIfAnotherDrive() async -> URL? {
         guard let base = DriveConfig.apiBase?.absoluteString, DriveConfig.domainDrive != base else { return nil }
         var kept: URL?
+        defer { forgetItemTable() }
         if let folder = try? await NSFileProviderManager.remove(domain, mode: .preserveDirtyUserData),
            let left = try? FileManager.default.contentsOfDirectory(atPath: folder.path), !left.isEmpty {
             kept = folder
@@ -329,7 +330,17 @@ final class DriveState: ObservableObject {
 
     func removeFromFinder() async {
         try? await NSFileProviderManager.remove(domain)
+        forgetItemTable()
         status = "Removed from Finder"
+    }
+
+    // The Finder extension's identifier table and its list of own changes (ItemIDs): a fresh Finder
+    // location starts from the drive as it is, not from a table that no longer matches it.
+    private func forgetItemTable() {
+        guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: DriveConfig.appGroup) else { return }
+        for name in ["item-ids.json", "own-changes.json"] {
+            try? FileManager.default.removeItem(at: group.appendingPathComponent(name))
+        }
     }
 
     // "Open on my Mac": companydrive://open?path=<drive path> (or companyxdrive://, the name before 0.2). Finds the file in the Finder drive

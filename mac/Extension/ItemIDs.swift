@@ -11,12 +11,18 @@ final class ItemIDs {
 
     private var pathByID: [String: String] = [:]
     private var idByPath: [String: String] = [:]
+    private var own: [Int] = [] // change numbers this Mac made (see noteOwn)
     private let lock = NSLock()
     private let file: URL?
+    private let ownFile: URL?
 
     private init() {
-        file = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: DriveConfig.appGroup)?
-            .appendingPathComponent("item-ids.json")
+        let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: DriveConfig.appGroup)
+        file = group?.appendingPathComponent("item-ids.json")
+        ownFile = group?.appendingPathComponent("own-changes.json")
+        if let ownFile, let data = try? Data(contentsOf: ownFile), let saved = try? JSONDecoder().decode([Int].self, from: data) {
+            own = saved
+        }
         if let file, let data = try? Data(contentsOf: file),
            let saved = try? JSONDecoder().decode([String: String].self, from: data) {
             pathByID = saved
@@ -81,6 +87,22 @@ final class ItemIDs {
             }
             if !affected.isEmpty { save() }
         }
+    }
+
+    // A change this Mac made itself (an upload, new folder, move or delete). It is already applied here, so
+    // when it comes back in the drive's change log it is skipped: replaying it re-created the old state with
+    // a new identifier, and Finder kept both ("photo 2.jpg"). The last 500 are kept.
+    func noteOwn(_ change: DriveChange?) {
+        guard let change else { return }
+        locked {
+            own.append(change.id)
+            if own.count > 500 { own.removeFirst(own.count - 500) }
+            if let ownFile, let data = try? JSONEncoder().encode(own) { try? data.write(to: ownFile, options: .atomic) }
+        }
+    }
+
+    func isOwn(_ change: DriveChange) -> Bool {
+        locked { own.contains(change.id) }
     }
 
     // Forget a path (and, for a folder, everything inside it).

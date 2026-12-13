@@ -191,12 +191,14 @@ struct DriveAPI {
         try await send(request("api/v1/move", method: "POST", body: ["from": from, "to": to]), as: ChangeEnvelope.self).change
     }
 
-    func delete(path: String) async throws {
-        _ = try await send(request("api/v1/delete", method: "POST", body: ["path": path]), as: ChangeEnvelope.self)
+    @discardableResult
+    func delete(path: String) async throws -> DriveChange {
+        try await send(request("api/v1/delete", method: "POST", body: ["path": path]), as: ChangeEnvelope.self).change
     }
 
-    func deleteFolder(path: String) async throws {
-        _ = try await send(request("api/v1/delete-folder", method: "POST", body: ["path": path]), as: ChangeEnvelope.self)
+    @discardableResult
+    func deleteFolder(path: String) async throws -> DriveChange {
+        try await send(request("api/v1/delete-folder", method: "POST", body: ["path": path]), as: ChangeEnvelope.self).change
     }
 
     // Changes since #after, oldest first, and the newest change id.

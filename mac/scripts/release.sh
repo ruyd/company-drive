@@ -20,7 +20,12 @@ APP_NAME="Company Drive"
 INSTALL_NAME="Connect Drive"   # the app's file name in the installer; it takes the drive's name once connected
 VOLUME_NAME="Install Drive"   # the installer disk Finder shows while it is open (same for every drive)
 OUT=build/release
-BUILD_NUMBER=${BUILD_NUMBER:-$(git rev-list --count HEAD)}   # override only for update tests
+# Build number from the version (0.2.16 -> 20160): always rising with releases, whatever the git history.
+# (It counted commits until the public repo started a fresh history; 0.2.15 was build 47.)
+# Updates and the self-rename compare it. Override only for update tests.
+MARKETING=$(sed -n 's/.*MARKETING_VERSION: "\(.*\)"/\1/p' project.yml)
+IFS=. read -r V_MAJOR V_MINOR V_PATCH <<< "$MARKETING"
+BUILD_NUMBER=${BUILD_NUMBER:-$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 10 ))}
 
 if [[ "${SKIP_NOTARIZE:-0}" != 1 && -z "${NOTARY_PROFILE:-}" ]]; then
   echo "Set NOTARY_PROFILE (see the top of this script), or SKIP_NOTARIZE=1 for a local test build." >&2

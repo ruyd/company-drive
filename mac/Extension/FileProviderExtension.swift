@@ -105,6 +105,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                 if isFolder {
                     do {
                         let change = try await api.createFolder(path: path)
+                        ItemIDs.shared.noteOwn(change)
                         completionHandler(FileProviderItem.from(change: change), [], false, nil)
                     } catch let e as DriveAPIError where e.status == 409 && options.contains(.mayAlreadyExist) {
                         completionHandler(try await lookUp(path), [], false, nil)
@@ -114,6 +115,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                 }
                 let file = try url ?? emptyFile()
                 let (change, _) = try await api.save(path: path, file: file, baseEtag: nil, progress: progress)
+                ItemIDs.shared.noteOwn(change)
                 log.info("new file \(path, privacy: .public)")
                 completionHandler(FileProviderItem.from(change: change), [], false, nil)
             } catch {
@@ -148,6 +150,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                     if newPath != oldPath {
                         if DriveNames.isExcluded(path: newPath) { throw NSFileProviderError(.excludedFromSync) }
                         latest = try await api.move(from: oldPath, to: newPath)
+                        ItemIDs.shared.noteOwn(latest)
                         ItemIDs.shared.move(from: oldPath, to: newPath) // same identifier, new path
                         path = newPath
                         log.info("moved \(oldPath, privacy: .public) -> \(newPath, privacy: .public)")
@@ -159,6 +162,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                 if changedFields.contains(.contents), !isFolder, let url = newContents {
                     let baseEtag = String(data: version.contentVersion, encoding: .utf8)
                     let (change, conflict) = try await api.save(path: path, file: url, baseEtag: baseEtag, progress: progress)
+                    ItemIDs.shared.noteOwn(change)
                     latest = change
                     log.info("saved \(path, privacy: .public)\(conflict ? " (over someone else's change; both kept)" : "", privacy: .public)")
                 }
@@ -190,7 +194,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         Task {
             do {
                 let api = try DriveAPI.fromConfig()
-                if path.hasSuffix("/") { try await api.deleteFolder(path: path) } else { try await api.delete(path: path) }
+                let change = path.hasSuffix("/") ? try await api.deleteFolder(path: path) : try await api.delete(path: path)
+                ItemIDs.shared.noteOwn(change)
                 ItemIDs.shared.remove(path)
                 log.info("deleted \(path, privacy: .public) (in the drive's Trash)")
                 completionHandler(nil)
@@ -323,7 +328,8 @@ final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
         let ids = ItemIDs.shared
         var updated: [String: FileProviderItem] = [:]
         var deleted = Set<String>()
-        for c in changes where !DriveNames.isExcluded(path: c.path) {
+        // this Mac's own changes are already applied here (see ItemIDs.noteOwn)
+        for c in changes where !DriveNames.isExcluded(path: c.path) && !ids.isOwn(c) {
             switch c.action {
             case "delete":
                 if let id = ids.existingID(for: c.path)?.rawValue {
