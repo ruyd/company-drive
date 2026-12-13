@@ -1,4 +1,4 @@
-//! Company Drive for Windows: the company's drive in File Explorer (phase 1: read-only).
+//! Company Drive for Windows: the company's drive in File Explorer (phase 2: reads and writes).
 //!
 //!   company-drive connect <drive address> <setup code>   connect this PC (trades the code for its own key)
 //!   company-drive                                         run: the drive in Explorer, files on demand, web changes

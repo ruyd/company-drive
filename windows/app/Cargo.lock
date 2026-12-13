@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "company-drive"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "cloud-filter",
  "nt-time",

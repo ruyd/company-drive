@@ -55,6 +55,14 @@ open, saves upload, and a tray icon replaces the Mac's menu bar panel.
    conflicts kept as a "(conflict)" copy like the Mac app, new folders, renames/moves, deletes (to the drive's
    trash), skip helper files (`~$*.docx`, `.tmp`, `Thumbs.db`, `desktop.ini`), mark in sync after commit.
    Done when: Word and Excel save in place on the drive and the web shows the new version.
+   **Built 13 Dec 2026**, tested in the VM against SodaPop: new folder and subfolder, new file, edit of a synced
+   file (with its base version: no false conflicts), rename, an Office-style save (rename away, new temp file
+   renamed into place, delete) recorded as one save that keeps the version history, delete of a file and of a
+   folder (to the drive's Trash). Details: uploads once a file is quiet for 2 s; deletes wait 5 s (Office);
+   the placeholder blob is the drive's etag (base version); this PC's own changes are skipped when they come
+   back (kept across restarts); placeholder updates need ordinary Windows handles. Not yet tried: real Word
+   and Excel (no Office in the VM), dragging between folders in Explorer, files over a few hundred MB (read
+   into memory for upload).
 3. **Tray app.** Tray icon and menu (status, usage, actions above), start at login (HKCU Run key), single instance,
    Open the web app signed in, Update from the drive (download `/download/windows`, check, swap, restart),
    version in the menu. Problem states (offline, key refused) shown in the menu and icon.

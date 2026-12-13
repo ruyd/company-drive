@@ -14,6 +14,7 @@ pub struct File {
     pub name: String,
     pub size: u64,
     pub modified: String,
+    pub etag: String,
 }
 
 #[derive(Deserialize)]
@@ -23,8 +24,10 @@ struct Listing {
     cursor: Option<String>,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 pub struct Change {
+    pub id: i64,
+    pub etag: Option<String>,
     pub path: String,
     pub action: String, // save, delete, restore, move, folder
     pub size: Option<u64>,
@@ -54,6 +57,24 @@ struct Link {
     url: String,
 }
 
+#[derive(Deserialize)]
+struct UploadLink {
+    url: String,
+    #[serde(rename = "uploadId")]
+    upload_id: String,
+}
+
+#[derive(Deserialize)]
+struct ChangeEnvelope {
+    change: Change,
+}
+
+#[derive(Deserialize)]
+struct Committed {
+    change: Change,
+    conflict: bool,
+}
+
 pub struct Api {
     base: String,
     token: String,
@@ -74,6 +95,7 @@ fn check(status: u16, what: &str) -> Result<(), String> {
     match status {
         200 => Ok(()),
         401 => Err("the drive didn't accept this PC's key (removed in Your Macs?)".into()),
+        404 => Err(format!("{what}: not found")),
         s => Err(format!("{what}: HTTP {s}")),
     }
 }
@@ -147,6 +169,35 @@ impl Api {
             if cursor.is_none() { break }
         }
         Ok((folders, files))
+    }
+
+    /// Saves a file: a staging upload straight to storage, then "commit". `base_etag` is the version this PC
+    /// had: if someone else saved since, the drive keeps both and says conflict.
+    pub fn save(&self, path: &str, file: &std::path::Path, base_etag: Option<&str>) -> Result<(Change, bool), String> {
+        let link: UploadLink = self.post("api/v1/upload-url", serde_json::json!({ "path": path }))?;
+        let bytes = std::fs::read(file).map_err(|e| format!("reading {}: {e}", file.display()))?;
+        let r = retry(|| self.agent.put(&link.url).send(&bytes[..])).map_err(|e| format!("upload: {e}"))?;
+        check(r.status().as_u16(), "upload")?;
+        let mut body = serde_json::json!({ "path": path, "uploadId": link.upload_id });
+        if let Some(etag) = base_etag.filter(|e| !e.is_empty()) { body["baseEtag"] = etag.into(); }
+        let c: Committed = self.post("api/v1/commit", body)?;
+        Ok((c.change, c.conflict))
+    }
+
+    pub fn create_folder(&self, path: &str) -> Result<Change, String> {
+        Ok(self.post::<ChangeEnvelope>("api/v1/folder", serde_json::json!({ "path": path }))?.change)
+    }
+
+    pub fn move_item(&self, from: &str, to: &str) -> Result<Change, String> {
+        Ok(self.post::<ChangeEnvelope>("api/v1/move", serde_json::json!({ "from": from, "to": to }))?.change)
+    }
+
+    pub fn delete(&self, path: &str) -> Result<Change, String> {
+        Ok(self.post::<ChangeEnvelope>("api/v1/delete", serde_json::json!({ "path": path }))?.change)
+    }
+
+    pub fn delete_folder(&self, path: &str) -> Result<Change, String> {
+        Ok(self.post::<ChangeEnvelope>("api/v1/delete-folder", serde_json::json!({ "path": path }))?.change)
     }
 
     pub fn changes(&self, after: i64) -> Result<(Vec<Change>, i64), String> {

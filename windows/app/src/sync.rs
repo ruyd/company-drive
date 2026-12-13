@@ -1,21 +1,24 @@
-//! The drive in File Explorer: a Cloud Files sync root named after the drive, folders filled in when opened,
-//! files downloaded when opened, and changes made elsewhere (web app, Macs) pulled every 30 s.
+//! The drive in File Explorer: a Cloud Files sync root named after the drive. Folders are filled in when opened,
+//! files are downloaded when opened, changes made here are uploaded, and changes made elsewhere (web app, Macs,
+//! other PCs) are pulled every 30 s.
 //!
 //! A file's drive path comes from where it sits under the drive's folder ("Sales\q1.docx" -> "Sales/q1.docx"),
-//! so moves and renamed folders need no bookkeeping. Placeholders also carry their path as identity (blob).
-//! Phase 1 is read-only: deletes and renames made in Explorer are refused (phase 2 uploads them).
+//! so moves need no bookkeeping. A file placeholder's identity (blob) is the drive's etag of the version it
+//! holds: the base version when this PC saves it (the drive keeps both if someone else saved in between).
 use std::{
+    collections::{HashMap, VecDeque},
+    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use cloud_filter::{
     error::{CResult, CloudErrorKind},
-    filter::{info, ticket, Request, SyncFilter},
+    filter::{info, ticket, Request, StateWatchEvent, SyncFilter},
     metadata::Metadata,
-    placeholder::{Placeholder, UpdateOptions},
+    placeholder::{ConvertOptions, Placeholder, UpdateOptions},
     placeholder_create_info::PlaceholderCreateInfo,
     root::{HydrationType, PopulationType, SecurityId, Session, SyncRootId, SyncRootIdBuilder, SyncRootInfo},
     utility::WriteAt,
@@ -25,17 +28,44 @@ use nt_time::FileTime;
 use crate::{api, config::Config, log};
 
 const POLL_SECONDS: u64 = 30;
+/// A local change is uploaded once the file has been quiet this long (apps write in bursts).
+const QUIET: Duration = Duration::from_secs(2);
+/// A delete waits this long: Office saves by renaming the old file away and the new one into its place.
+const DELETE_GRACE: Duration = Duration::from_secs(5);
+const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+struct PendingDelete {
+    drive_path: String,
+    etag: Option<String>,
+    since: Instant,
+}
 
 struct Drive {
     api: api::Api,
     root: PathBuf,
+    /// Change numbers this PC made: already applied here, so skipped when they come back in the change log.
+    own: Mutex<VecDeque<i64>>,
+    /// Local paths changed, waiting to be quiet before upload.
+    dirty: Mutex<HashMap<PathBuf, Instant>>,
+    /// Local deletes, waiting out DELETE_GRACE (local path -> what to delete on the drive).
+    deletes: Mutex<HashMap<PathBuf, PendingDelete>>,
+    /// Base versions of files deleted and recreated here (Office's save), by local path.
+    reborn: Mutex<HashMap<PathBuf, String>>,
 }
 
 pub fn run() -> Result<(), String> {
     let mut cfg = Config::load()?;
     let name = api::Api::new(&cfg.api_base, &cfg.token()?).branding().map(|b| b.name).unwrap_or_else(|_| "Company Drive".into());
     let root = PathBuf::from(std::env::var("USERPROFILE").map_err(|_| "no USERPROFILE")?).join(safe_name(&name));
-    let drive = Arc::new(Drive { api: api::Api::new(&cfg.api_base, &cfg.token()?), root: root.clone() });
+    let drive = Arc::new(Drive {
+        api: api::Api::new(&cfg.api_base, &cfg.token()?),
+        root: root.clone(),
+        own: Mutex::new(Drive::load_own()),
+        dirty: Mutex::new(HashMap::new()),
+        deletes: Mutex::new(HashMap::new()),
+        reborn: Mutex::new(HashMap::new()),
+    });
 
     let id = sync_root_id(&cfg)?;
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -60,7 +90,14 @@ pub fn run() -> Result<(), String> {
         .map_err(|e| format!("couldn't connect the drive: {e}"))?;
     log::line("connected");
 
-    // Changes from now on (what's there already comes from listing folders as they are opened)
+    // uploads and deletes made here
+    let worker = drive.clone();
+    thread::spawn(move || loop {
+        worker.flush();
+        thread::sleep(Duration::from_millis(500));
+    });
+
+    // changes made elsewhere, from now on (what's there already comes from listing folders as they open)
     if cfg.latest_change == 0 {
         if let Ok((_, latest)) = drive.api.changes(i64::MAX - 1) {
             cfg.latest_change = latest;
@@ -120,6 +157,22 @@ fn windows_ok(name: &str) -> bool {
         && !name.ends_with(' ')
 }
 
+/// Files that stay on this PC: the drive's helper-file rules (as on the Mac) plus Office's temporary files
+/// ("~WRD0001.tmp", "~$report.docx").
+fn local_only(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    name == ".DS_Store" || name.starts_with("._") || lower == "thumbs.db" || lower == "desktop.ini"
+        || name.starts_with(".~lock.") || name.starts_with('~') || lower.ends_with(".tmp")
+}
+
+fn excluded(drive_path: &str) -> bool {
+    let parts: Vec<&str> = drive_path.split('/').filter(|p| !p.is_empty()).collect();
+    if let Some(first) = parts.first() {
+        if ["_versions", "_system", ".r2-explorer"].contains(first) { return true }
+    }
+    parts.iter().any(|p| local_only(p))
+}
+
 /// "2026-12-12T23:47:01.123Z" -> Windows file time
 fn file_time(iso: &str) -> FileTime {
     let parse = || -> Option<u64> {
@@ -143,15 +196,32 @@ fn file_time(iso: &str) -> FileTime {
     FileTime::new(parse().unwrap_or(116_444_736_000_000_000))
 }
 
+/// A plain handle that lets other apps keep reading, writing and deleting (Word may still have the file open).
+fn ordinary_handle(path: &Path, folder: bool) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // needed to open a folder
+    std::fs::OpenOptions::new()
+        .write(true)
+        .share_mode(FILE_SHARE_ALL)
+        .custom_flags(if folder { FILE_FLAG_BACKUP_SEMANTICS } else { 0 })
+        .open(path)
+}
+
+fn attributes(path: &Path) -> Option<u32> {
+    std::fs::symlink_metadata(path).ok().map(|m| m.file_attributes())
+}
+
 impl Drive {
-    /// The drive path of a local file or folder ("" for the drive's own folder), from a callback's full path.
+    /// The drive path of a local file or folder ("" for the drive's own folder), without a trailing slash.
     fn drive_path(&self, local: &Path) -> Option<String> {
-        let full = local.to_string_lossy().to_lowercase();
-        let root = self.root.to_string_lossy().to_lowercase();
-        let rest = full.strip_prefix(&root)?;
-        // keep the original case: cut the same number of characters from the original string
-        let original = local.to_string_lossy();
-        let rest = &original[original.len() - rest.len()..];
+        let full = local.to_string_lossy();
+        let root = self.root.to_string_lossy();
+        if full.len() < root.len() || !full.is_char_boundary(root.len()) || !full[..root.len()].eq_ignore_ascii_case(&root) {
+            return None;
+        }
+        let rest = &full[root.len()..];
+        if !rest.is_empty() && !rest.starts_with('\\') { return None }
         Some(rest.trim_start_matches('\\').replace('\\', "/"))
     }
 
@@ -159,32 +229,56 @@ impl Drive {
         self.root.join(drive_path.trim_end_matches('/').replace('/', "\\"))
     }
 
-    fn file_placeholder(name: &str, path: &str, size: u64, modified: &str) -> PlaceholderCreateInfo {
+    fn note_own(&self, change: &api::Change) {
+        let mut own = self.own.lock().unwrap();
+        own.push_back(change.id);
+        while own.len() > 500 { own.pop_front(); }
+        // kept across restarts: changes made just before a restart still come back in the log
+        if let Ok(dir) = crate::config::dir() {
+            let list: Vec<String> = own.iter().map(|i| i.to_string()).collect();
+            let _ = std::fs::write(dir.join("own-changes.txt"), list.join("\n"));
+        }
+    }
+
+    fn load_own() -> VecDeque<i64> {
+        crate::config::dir()
+            .ok()
+            .and_then(|d| std::fs::read_to_string(d.join("own-changes.txt")).ok())
+            .map(|t| t.lines().filter_map(|l| l.trim().parse().ok()).collect())
+            .unwrap_or_default()
+    }
+
+    fn is_own(&self, change: &api::Change) -> bool {
+        self.own.lock().unwrap().contains(&change.id)
+    }
+
+    fn file_placeholder(name: &str, size: u64, modified: &str, etag: &str) -> PlaceholderCreateInfo {
         let t = file_time(modified);
         PlaceholderCreateInfo::new(name)
             .metadata(Metadata::file().size(size).written(t).changed(t).created(t).accessed(t))
-            .blob(path.as_bytes().to_vec())
+            .blob(etag.as_bytes().to_vec())
             .mark_in_sync()
     }
 
-    fn folder_placeholder(name: &str, path: &str) -> PlaceholderCreateInfo {
-        PlaceholderCreateInfo::new(name)
-            .metadata(Metadata::directory())
-            .blob(path.as_bytes().to_vec())
-            .mark_in_sync()
+    fn folder_placeholder(name: &str) -> PlaceholderCreateInfo {
+        PlaceholderCreateInfo::new(name).metadata(Metadata::directory()).mark_in_sync()
     }
 
-    /// A change made elsewhere. Only folders that exist here are touched: the rest are listed fresh
-    /// when they are opened.
+    // ---- changes made elsewhere ----
+
+    /// A change from the drive's log. Only folders that exist here are touched: the rest are listed fresh when
+    /// they are opened. This PC's own changes are skipped (already applied here).
     fn apply(&self, c: &api::Change) {
+        if self.is_own(c) || excluded(&c.path) { return }
         let is_folder = c.path.ends_with('/');
         let target = self.local(&c.path);
         let parent = match target.parent() { Some(p) => p.to_path_buf(), None => return };
         let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         if !parent.exists() || !windows_ok(&name) { return }
+        let etag = c.etag.clone().unwrap_or_default();
         let result: Result<(), String> = match c.action.as_str() {
-            "save" | "restore" if !is_folder => self.refresh_file(&target, &parent, &name, &c.path, c.size.unwrap_or(0), &c.at),
-            "folder" if !target.exists() => Self::folder_placeholder(&name, &c.path).create(&parent).map(|_| ()).map_err(|e| e.to_string()),
+            "save" | "restore" if !is_folder => self.refresh_file(&target, &parent, &name, c.size.unwrap_or(0), &c.at, &etag),
+            "folder" if !target.exists() => Self::folder_placeholder(&name).create(&parent).map(|_| ()).map_err(|e| e.to_string()),
             "delete" if is_folder => std::fs::remove_dir(&target).or(Ok(())),
             "delete" => if target.exists() { std::fs::remove_file(&target).map_err(|e| e.to_string()) } else { Ok(()) },
             "move" => {
@@ -192,35 +286,140 @@ impl Drive {
                 match from {
                     Some(from) if from.exists() => std::fs::rename(&from, &target).map_err(|e| e.to_string()),
                     _ if is_folder => Ok(()),
-                    _ => self.refresh_file(&target, &parent, &name, &c.path, c.size.unwrap_or(0), &c.at),
+                    _ => self.refresh_file(&target, &parent, &name, c.size.unwrap_or(0), &c.at, &etag),
                 }
             }
             _ => Ok(()),
         };
         match result {
-            Ok(()) => log::line(&format!("{} {}", c.action, c.path)),
+            Ok(()) => log::line(&format!("{} {} (from elsewhere)", c.action, c.path)),
             Err(e) => log::line(&format!("{} {}: {e}", c.action, c.path)),
         }
     }
 
-    // A file saved elsewhere: a new placeholder, or the old one with the new size and date and its
-    // local copy dropped, so the next open downloads the new version.
-    fn refresh_file(&self, target: &Path, parent: &Path, name: &str, path: &str, size: u64, at: &str) -> Result<(), String> {
+    // A file saved elsewhere: a new placeholder, or the old one with the new size, date and version and its
+    // local copy dropped (only when it has no unsaved changes here; those are uploaded and the drive keeps both).
+    fn refresh_file(&self, target: &Path, parent: &Path, name: &str, size: u64, at: &str, etag: &str) -> Result<(), String> {
         if !target.exists() {
-            return Self::file_placeholder(name, path, size, at).create(parent).map(|_| ()).map_err(|e| e.to_string());
+            return Self::file_placeholder(name, size, at, etag).create(parent).map(|_| ()).map_err(|e| e.to_string());
         }
+        // a local file not on the drive yet (or not marked yet): left alone, it is uploaded from here
+        if attributes(target).is_some_and(|a| a & FILE_ATTRIBUTE_REPARSE_POINT == 0) { return Ok(()) }
         let t = file_time(at);
-        let mut p = Placeholder::options().write_access().open(target).map_err(|e| e.to_string())?;
+        let mut p = Placeholder::from(ordinary_handle(target, false).map_err(|e| e.to_string())?);
         p.update(
             UpdateOptions::default()
                 .metadata(Metadata::file().size(size).written(t).changed(t))
+                .update_if_in_sync()
                 .dehydrate()
                 .mark_in_sync()
-                .blob(path.as_bytes()),
+                .blob(etag.as_bytes()),
             None,
         )
         .map(|_| ())
         .map_err(|e| e.to_string())
+    }
+
+    // ---- changes made here ----
+
+    fn mark_dirty(&self, path: PathBuf) {
+        self.dirty.lock().unwrap().insert(path, Instant::now());
+    }
+
+    /// Uploads quiet local changes and carries out deletes whose grace time is over.
+    fn flush(&self) {
+        let mut ready: Vec<PathBuf> = {
+            let mut dirty = self.dirty.lock().unwrap();
+            let now = Instant::now();
+            let ready: Vec<PathBuf> =
+                dirty.iter().filter(|(_, t)| now.saturating_duration_since(**t) >= QUIET).map(|(p, _)| p.clone()).collect();
+            for p in &ready { dirty.remove(p); }
+            ready
+        };
+        // folders first, so files inside new folders find them on the drive
+        ready.sort_by_key(|p| p.components().count());
+        for path in ready {
+            if let Err(e) = self.upload_local(&path) {
+                log::line(&format!("upload {}: {e} (will retry)", path.display()));
+                self.dirty.lock().unwrap().insert(path, Instant::now() + Duration::from_secs(10));
+            }
+        }
+
+        let due: Vec<(PathBuf, PendingDelete)> = {
+            let mut deletes = self.deletes.lock().unwrap();
+            let now = Instant::now();
+            let keys: Vec<PathBuf> =
+                deletes.iter().filter(|(_, d)| now.saturating_duration_since(d.since) >= DELETE_GRACE).map(|(p, _)| p.clone()).collect();
+            keys.into_iter().filter_map(|k| deletes.remove(&k).map(|d| (k, d))).collect()
+        };
+        for (local, d) in due {
+            if local.exists() {
+                // recreated in the meantime (Office's save): upload it as a new version of the old file
+                if let Some(etag) = d.etag { self.reborn.lock().unwrap().insert(local.clone(), etag); }
+                self.mark_dirty(local);
+                continue;
+            }
+            let result = if d.drive_path.ends_with('/') { self.api.delete_folder(&d.drive_path) } else { self.api.delete(&d.drive_path) };
+            match result {
+                Ok(change) => {
+                    self.note_own(&change);
+                    log::line(&format!("deleted {} (in the drive's Trash)", d.drive_path));
+                }
+                Err(e) if e.contains("not found") => {}
+                Err(e) => log::line(&format!("delete {}: {e}", d.drive_path)),
+            }
+        }
+    }
+
+    /// A new or changed local file or folder: put it on the drive and mark it in sync.
+    fn upload_local(&self, path: &Path) -> Result<(), String> {
+        let Some(rel) = self.drive_path(path) else { return Ok(()) };
+        if rel.is_empty() || excluded(&rel) { return Ok(()) }
+        let Some(attrs) = attributes(path) else { return Ok(()) }; // gone again
+        let is_placeholder = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+
+        if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            if is_placeholder { return Ok(()) }
+            let folder = format!("{rel}/");
+            match self.api.create_folder(&folder) {
+                Ok(change) => self.note_own(&change),
+                Err(e) if e.contains("409") => {}
+                Err(e) => return Err(e),
+            }
+            let mut p = Placeholder::from(ordinary_handle(path, true).map_err(|e| e.to_string())?);
+            p.convert_to_placeholder(ConvertOptions::default().mark_in_sync(), None).map_err(|e| e.to_string())?;
+            log::line(&format!("new folder {folder}"));
+            // what was already inside (a folder copied in) follows
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for e in entries.flatten() { self.mark_dirty(e.path()); }
+            }
+            return Ok(());
+        }
+
+        let base = if is_placeholder {
+            let p = Placeholder::open(path).map_err(|e| e.to_string())?;
+            match p.info().map_err(|e| e.to_string())? {
+                Some(info) if info.is_in_sync() => return Ok(()), // nothing new
+                Some(info) => Some(String::from_utf8_lossy(info.blob()).to_string()),
+                None => None,
+            }
+        } else {
+            self.reborn.lock().unwrap().remove(path)
+        };
+        let (change, conflict) = self.api.save(&rel, path, base.as_deref())?;
+        self.note_own(&change);
+        let etag = change.etag.clone().unwrap_or_default();
+        // placeholder changes need an ordinary Windows handle (the library's protected one is refused)
+        let mut p = Placeholder::from(ordinary_handle(path, false).map_err(|e| format!("marking it uploaded: {e}"))?);
+        if is_placeholder {
+            p.update(UpdateOptions::default().mark_in_sync().blob(etag.as_bytes()), None)
+                .map_err(|e| format!("marking it uploaded: {e}"))?;
+        } else {
+            p.convert_to_placeholder(ConvertOptions::default().mark_in_sync().blob(etag.into_bytes()), None)
+                .map_err(|e| format!("marking it uploaded: {e}"))?;
+        }
+        log::line(&format!("saved {rel}{}", if conflict { " (someone else saved in between: both kept)" } else { "" }));
+        Ok(())
     }
 }
 
@@ -241,7 +440,6 @@ impl SyncFilter for Filter {
         let range = info.required_file_range();
         log::line(&format!("download {path} ({total} bytes, from {})", range.start));
         let result = self.0.api.download(&path, |offset, bytes| {
-            // the whole file comes down; only the part Windows asked for, and after, is handed over
             let end = offset + bytes.len() as u64;
             if end <= range.start { return Ok(()) }
             ticket.write_at(bytes, offset).map_err(|e| e.to_string())?;
@@ -272,12 +470,12 @@ impl SyncFilter for Filter {
         let mut entries: Vec<PlaceholderCreateInfo> = Vec::new();
         for f in &folders {
             if windows_ok(&f.name) && !local.join(&f.name).exists() {
-                entries.push(Drive::folder_placeholder(&f.name, &f.path));
+                entries.push(Drive::folder_placeholder(&f.name));
             }
         }
         for f in &files {
             if windows_ok(&f.name) && !local.join(&f.name).exists() {
-                entries.push(Drive::file_placeholder(&f.name, &f.path, f.size, &f.modified));
+                entries.push(Drive::file_placeholder(&f.name, f.size, &f.modified, &f.etag));
             }
         }
         log::line(&format!("folder {:?}: {} folders, {} files", if prefix.is_empty() { "/" } else { &prefix }, folders.len(), files.len()));
@@ -287,12 +485,62 @@ impl SyncFilter for Filter {
         })
     }
 
-    // Read-only for now: only this app itself removes or renames files (to mirror the drive).
-    fn delete(&self, request: Request, ticket: ticket::Delete, _info: info::Delete) -> CResult<()> {
-        if own_process(&request) { ticket.pass().map_err(|_| CloudErrorKind::Unsuccessful) } else { Err(CloudErrorKind::NotSupported) }
+    // Deleted here: the drive's copy goes to its Trash after a short wait (Office replaces files on save).
+    fn delete(&self, request: Request, ticket: ticket::Delete, info: info::Delete) -> CResult<()> {
+        if !own_process(&request) {
+            let local = request.path();
+            if let Some(rel) = self.0.drive_path(&local) {
+                if !rel.is_empty() && !excluded(&rel) {
+                    let drive_path = if info.is_directory() { format!("{rel}/") } else { rel };
+                    let etag = Some(String::from_utf8_lossy(request.file_blob()).to_string()).filter(|e| !e.is_empty());
+                    self.0.deletes.lock().unwrap().insert(local, PendingDelete { drive_path, etag, since: Instant::now() });
+                }
+            }
+        }
+        ticket.pass().map_err(|_| CloudErrorKind::Unsuccessful)
     }
 
-    fn rename(&self, request: Request, ticket: ticket::Rename, _info: info::Rename) -> CResult<()> {
-        if own_process(&request) { ticket.pass().map_err(|_| CloudErrorKind::Unsuccessful) } else { Err(CloudErrorKind::NotSupported) }
+    // Renamed or moved here: the same on the drive, before Windows completes it. Moved out of the drive (the
+    // Recycle Bin) or to a temporary name (Office's save): a delete after the grace time.
+    fn rename(&self, request: Request, ticket: ticket::Rename, info: info::Rename) -> CResult<()> {
+        if own_process(&request) { return ticket.pass().map_err(|_| CloudErrorKind::Unsuccessful) }
+        let source = request.path();
+        let folder = info.is_directory();
+        let slash = |p: String| if folder { format!("{p}/") } else { p };
+        let from = self.0.drive_path(&source).filter(|p| !p.is_empty());
+        let to = if info.target_in_scope() { self.0.drive_path(&info.target_path()).filter(|p| !p.is_empty()) } else { None };
+        match (from, to) {
+            (Some(from), Some(to)) if !excluded(&from) && !excluded(&to) => match self.0.api.move_item(&slash(from.clone()), &slash(to.clone())) {
+                Ok(change) => {
+                    self.0.note_own(&change);
+                    log::line(&format!("moved {from} -> {to}"));
+                }
+                Err(e) if e.contains("not found") => {} // not on the drive yet: uploaded under its new name
+                Err(e) => {
+                    log::line(&format!("move {from} -> {to}: {e}"));
+                    return Err(CloudErrorKind::NetworkUnavailable);
+                }
+            },
+            (Some(from), _) if !excluded(&from) => {
+                let etag = Some(String::from_utf8_lossy(request.file_blob()).to_string()).filter(|e| !e.is_empty());
+                self.0.deletes.lock().unwrap().insert(source, PendingDelete { drive_path: slash(from), etag, since: Instant::now() });
+            }
+            _ => {}
+        }
+        ticket.pass().map_err(|_| CloudErrorKind::Unsuccessful)
+    }
+
+    // Files written or created here: uploaded once quiet (see Drive::flush).
+    fn state_changed(&self, event: StateWatchEvent) {
+        match event {
+            StateWatchEvent::Changed(paths) => {
+                for p in paths {
+                    if self.0.drive_path(&p).is_some_and(|r| !r.is_empty() && !excluded(&r)) {
+                        self.0.mark_dirty(p);
+                    }
+                }
+            }
+            StateWatchEvent::Stopped(e) => log::line(&format!("watching for local changes stopped: {e}")),
+        }
     }
 }
