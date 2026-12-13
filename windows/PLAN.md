@@ -46,6 +46,11 @@ open, saves upload, and a tray icon replaces the Mac's menu bar panel.
    `fetch_placeholders`); hydrate on open via `download-url` with progress; pull remote changes every 30 s from
    `changes?after=` (update/add/remove placeholders). Done when: open, browse and read the real SodaPop drive in
    Explorer, and a file changed on the web shows up within a minute.
+   **Done 13 Dec 2026** (`windows/app/`, 0.9 MB ARM64 / 1.0 MB x64, built on the Mac): connected to SodaPop in
+   the VM; folders listed on open; Welcome.txt and a 4 MB video downloaded on open (MD5 matches the drive's);
+   Mac-side new folder, saves and moves arrived within 30 s. Lessons: ureq needs NativeTls + PlatformVerifier
+   roots set explicitly; a file's drive path comes from its location, not the placeholder blob (moves); one
+   retry for connections the network drops. Connect is a command for now (`company-drive connect <url> <code>`).
 2. **Writes.** Watch local changes (`state_changed`), upload with `upload-url` + `commit` and `baseEtag`,
    conflicts kept as a "(conflict)" copy like the Mac app, new folders, renames/moves, deletes (to the drive's
    trash), skip helper files (`~$*.docx`, `.tmp`, `Thumbs.db`, `desktop.ini`), mark in sync after commit.
